@@ -1,0 +1,693 @@
+"use client";
+
+import { useState } from "react";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  Layers2,
+  ExternalLink,
+  GitBranch,
+  Monitor,
+  RotateCcw,
+  Smartphone,
+  ZoomIn,
+} from "lucide-react";
+import { hasVisualPreview } from "../lib/visual-preview.mjs";
+import { Modal } from "./review-form";
+
+export const recommendationStates = [
+  "waiting_recommendations",
+  "analysis_complete",
+  "waiting_source",
+  "kept",
+];
+const decisionNames = {
+  pending: "Awaiting decision",
+  approved: "Approved",
+  kept: "Kept current",
+  redesigning: "Redesigning",
+};
+
+function captureUrl(capture) {
+  return capture?.fullPage || capture?.screenshot;
+}
+
+function itemTitle(item) {
+  return ((item.kind === "layout" || item.patternTitle) && item.design?.title?.trim()) ||
+    item.patternTitle || item.element || "Recommended change";
+}
+
+function itemKind(item) {
+  if (item.patternTitle) return "Component alternative";
+  return {layout: "Requested layout direction", "layout-craft": "Layout and spacing",
+    "design-pattern": "Design pattern", usability: "Usability"}[item.kind] || "";
+}
+
+function ReviewList({items, selectedId, onSelect, compact}) {
+  return (
+    <ul className="rec-list" aria-label="Review queue">
+      {items.map(item => {
+        const image = item.visual?.desktop || item.screenshot;
+        const state = item.status || "pending";
+        return (
+          <li key={item.id}>
+            <button className="rec-list-row" type="button" onClick={() => onSelect(item.id)}
+              aria-current={!compact && item.id === selectedId ? "true" : undefined}>
+              <span className="rec-thumb" aria-hidden="true">
+                <Layers2 size={18} />
+                {image?.startsWith("/api/artifacts/") &&
+                  <img key={image} src={image} alt="" loading="lazy" onError={e => { e.currentTarget.hidden = true; }} />}
+              </span>
+              <span className="rec-row-copy">
+                <strong>{itemTitle(item)}</strong>
+                <span><code>{item.path || "/"}</code>{item.role && item.role.toLowerCase() !== "public" && <span>{item.role}</span>}</span>
+              </span>
+              {compact && <span className="rec-row-summary">{item.fix}</span>}
+              <span className={"rec-state rec-" + state}>{decisionNames[state] || state}</span>
+              {compact && <ChevronRight size={16} aria-hidden="true" />}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function designReferences(design) {
+  if (!Array.isArray(design?.references?.items)) return [];
+  return design.references.items.filter((ref) => {
+    if (!ref || typeof ref.app !== "string" || !ref.app.trim() ||
+        typeof ref.observation !== "string" || !ref.observation.trim() ||
+        typeof ref.url !== "string") return false;
+    try {
+      const url = new URL(ref.url);
+      return url.protocol === "https:" && !url.username && !url.password;
+    } catch {
+      return false;
+    }
+  });
+}
+
+function CaptureDialog({ zoom, setZoom }) {
+  return (
+    <Modal title={zoom.title} close={() => setZoom(null)} wide>
+      <div
+        className={`rec-enlarged${zoom.actual ? " at-actual-size" : ""}`}
+        tabIndex={0}
+        role="region"
+        aria-label="Image viewport"
+      >
+        <img src={zoom.url} alt={zoom.title} />
+      </div>
+      <footer>
+        <button type="button" className="quiet-button"
+          aria-pressed={!!zoom.actual}
+          onClick={() => setZoom({ ...zoom, actual: !zoom.actual })}>
+          Actual size
+        </button>
+        <a className="quiet-button" href={zoom.url} target="_blank" rel="noreferrer">
+          Open full-resolution image <ExternalLink size={14} aria-hidden="true" />
+        </a>
+      </footer>
+    </Modal>
+  );
+}
+
+function DetectedPatterns({ patterns, items, canPropose, rendering, busy, action, selectItem }) {
+  const [zoom, setZoom] = useState(null);
+  if (!patterns.length) return null;
+  return (
+    <section className="detected-patterns" aria-label="Detected patterns">
+      <h3>Detected patterns <small>{patterns.length}</small></h3>
+      <p className="small-muted">Inspect each captured example and decide where the pattern would help or hinder a product.</p>
+      <div className="pattern-grid">
+        {patterns.map((pattern, index) => {
+          const { path, role, title } = pattern;
+          const item = items.find((candidate) => candidate.patternTitle === title &&
+            candidate.path === path && (candidate.role || "public") === role);
+          const captures = [["Desktop", pattern.desktop], ["Mobile", pattern.mobile]]
+            .filter(([, url]) => typeof url === "string" && url.startsWith("/api/artifacts/"));
+          return (
+            <details key={JSON.stringify([path, role, title])} open={index === 0} className="pattern-card">
+              <summary>
+                {captures.length > 0 &&
+                  <img className="pattern-thumb" src={captures[0][1]} loading="lazy" alt="" />}
+                <span className="pattern-text">
+                  <strong>{title}</strong>
+                  <span>{pattern.signal}</span>
+                </span>
+                <ChevronDown size={15} aria-hidden="true" />
+              </summary>
+              <div className="pattern-detail">
+                <div className="pattern-captures">
+                  <code>{path}{role !== "public" && ` · ${role}`}</code>
+                  {captures.map(([device, url]) => (
+                    <button key={device} type="button" className="text-button"
+                      aria-label={`Enlarge ${device.toLowerCase()} capture of ${title}`}
+                      onClick={() => setZoom({ title: `${title} · ${device} capture`, url })}>
+                      <ZoomIn size={14} aria-hidden="true" /> {device}
+                    </button>
+                  ))}
+                </div>
+                <dl className="rec-details">
+                  <div><dt>Potential product impact</dt><dd>{pattern.risk}</dd></div>
+                  <div><dt>Alternative</dt><dd>{pattern.alternative}</dd></div>
+                  <div><dt>Keep it when</dt><dd>{pattern.keepWhen}</dd></div>
+                </dl>
+                {item ? (
+                  <a className="quiet-button" href={`#recommendation-${item.id}`}
+                    onClick={() => selectItem(item.id)}>View alternative</a>
+                ) : canPropose && captures.length > 0 ? (
+                  <button type="button" className="quiet-button" disabled={!!busy}
+                    onClick={() => action("propose_pattern", { path, role, title })}>
+                    Preview alternative
+                  </button>
+                ) : rendering && captures.length > 0 && (
+                  <span className="small-muted">You can request an alternative when rendering finishes.</span>
+                )}
+              </div>
+            </details>
+          );
+        })}
+      </div>
+      {zoom && <CaptureDialog zoom={zoom} setZoom={setZoom} />}
+    </section>
+  );
+}
+
+function Item({ item, active, pattern, baseline, measured, rendering, canDecide, busy, action }) {
+  const [redesign, setRedesign] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [device, setDevice] = useState(item.viewport === "mobile" ? "mobile" : "desktop");
+  const [zoom, setZoom] = useState(null);
+  const [imageStates, setImageStates] = useState({});
+  if (!active) return null;
+  const isLayout = item.kind === "layout";
+  const isCraft = item.kind === "layout-craft";
+  const study = item.design?.exploration;
+  const concepts = (study?.directions || []).filter(d =>
+    typeof d.title === "string" && typeof d[device] === "string" && d[device].startsWith("/api/artifacts/"));
+  const proposedTitle = concepts.find(d => d.id === study?.selected)?.title;
+  const heading = itemTitle(item);
+  const ready = hasVisualPreview(item);
+  const canApprove = ready && [item.visual.desktop, item.visual.mobile]
+    .every((url) => imageStates[url] === "loaded");
+  const failedDevice = ready && ["desktop", "mobile"].find(
+    (size) => imageStates[item.visual[size]] === "failed",
+  );
+  const desktop = device === "desktop";
+  const otherConcept = item.visual?.[desktop ? "mobile" : "desktop"];
+  const rationale = typeof item.design?.rationale === "string" && item.design.rationale.trim();
+  const references = designReferences(item.design);
+  function imageState(url, status) {
+    setImageStates((previous) => ({ ...previous, [url]: status }));
+  }
+  const before =
+    item.design?.[desktop ? "beforeDesktop" : "beforeMobile"] ||
+    pattern?.[device] ||
+    captureUrl(baseline?.[device]);
+  const unlabelled = !before && !baseline && desktop && item.screenshot;
+  const frames = [
+    [unlabelled ? "Current capture · device unrecorded" : pattern?.[device] ? "Captured component" : "Current site", before || unlabelled, "Baseline capture unavailable."],
+    [
+      "Redesign concept",
+      item.visual?.[device],
+      rendering ? "Rendering this concept…" : "Concept preview unavailable.",
+      true,
+    ],
+  ];
+  if (captureUrl(measured?.desktop) || captureUrl(measured?.mobile))
+    frames.push([
+      "Implemented site · QA",
+      captureUrl(measured[device]),
+      "QA capture unavailable for this device.",
+    ]);
+  async function decide(decision) {
+    const ok = await action("recommendation", {
+      decision,
+      id: item.id,
+      version: item.version,
+      ...(decision === "redesign" && feedback.trim()
+        ? { feedback: feedback.trim() }
+        : {}),
+    });
+    if (ok) {
+      setRedesign(false);
+      setEditing(false);
+      setFeedback("");
+    }
+  }
+  const current = item.status || "pending";
+  return (
+    <article className="recommendation" id={`recommendation-${item.id}`} tabIndex={-1}>
+      <div className="rec-header">
+        <div>
+          <div className="rec-location">
+            <FileText size={13} aria-hidden="true" /><code>{item.path || "/"}</code>
+            {itemKind(item) && <span>{itemKind(item)}</span>}
+            {item.role && item.role.toLowerCase() !== "public" && <span>{item.role}</span>}
+          </div>
+          <h3>{heading}</h3>
+        </div>
+        <span className={"rec-state rec-" + current}>
+          {rendering && !ready ? "Awaiting preview" : decisionNames[current] || current}
+        </span>
+      </div>
+      {typeof item.redesignError === "string" && item.redesignError.trim() && (
+        <div className="rec-redesign-error">
+          <p role="status">
+            {!ready && item.patternTitle ? "The component alternative could not be generated." :
+              (isLayout || isCraft) && !ready ? "The layout concept could not be generated." :
+                "The redesign stopped. Your previous version is available below."}
+            {canDecide && ((isLayout || isCraft || item.patternTitle) && !ready
+              ? " Choose Redesign to try again or Keep current to close this request."
+              : " You can request another redesign.")}
+          </p>
+          <details>
+            <summary>Why the redesign stopped</summary>
+            <p>{item.redesignError}</p>
+          </details>
+        </div>
+      )}
+      <div className="rec-comparison">
+        <div className="rec-device" role="group" aria-label={`Preview size for ${heading}`}>
+          {[["desktop", Monitor, "Desktop"], ["mobile", Smartphone, "Mobile"]].map(([size, Icon, label]) => (
+            <button key={size} type="button" aria-pressed={device === size} onClick={() => setDevice(size)}>
+              <Icon size={14} aria-hidden="true" /> {label}
+            </button>
+          ))}
+        </div>
+        <div className={`rec-frames device-${device}`}>
+          {frames.map(([label, url, unavailable, isConcept]) => {
+            const present = typeof url === "string" &&
+              url.startsWith("/api/artifacts/") && imageStates[url] !== "failed";
+            const title = [label, url !== unlabelled && device, heading].filter(Boolean).join(" — ");
+            return (
+              <div key={label} className={isConcept ? "rec-view rec-concept" : "rec-view"}>
+                <figure className="rec-frame">
+                  <figcaption>
+                    <strong>{label}</strong>
+                    {present && (
+                      <button type="button" onClick={() => setZoom({ title, url })} aria-label={"Enlarge " + title}>
+                        <ZoomIn size={15} aria-hidden="true" /> Enlarge
+                      </button>
+                    )}
+                  </figcaption>
+                  {present ? (
+                    <div className="rec-frame-image" tabIndex={0} role="region" aria-label={title}>
+                      <img
+                        src={url}
+                        alt={title}
+                        loading="lazy"
+                        onLoad={() => imageState(url, "loaded")}
+                        onError={() => imageState(url, "failed")}
+                      />
+                    </div>
+                  ) : <p className="rec-no-image">{unavailable}</p>}
+                </figure>
+              </div>
+            );
+          })}
+        </div>
+        {canDecide && ready && imageStates[item.visual[device]] === "loaded" &&
+          !imageStates[otherConcept] && (
+            <img hidden alt="" src={otherConcept}
+              onLoad={() => imageState(otherConcept, "loaded")}
+              onError={() => imageState(otherConcept, "failed")}
+            />
+          )}
+        {zoom && <CaptureDialog zoom={zoom} setZoom={setZoom} />}
+      </div>
+      {rationale && (
+        <div className="rec-direction">
+          {proposedTitle && proposedTitle !== heading && <h4>{proposedTitle}</h4>}
+          <p>{rationale}</p>
+        </div>
+      )}
+      {concepts.length > 1 && (
+        <details className="concept-study">
+          <summary>Compare the two design directions</summary>
+          <div className="concept-study-grid">
+            {concepts.map(d => (
+              <div key={d.id}>
+                <button type="button" className="study-preview"
+                  aria-label={`Enlarge ${device} concept ${d.id}, ${d.title}`}
+                  onClick={() => setZoom({ title: `${d.title} · ${device}`, url: d[device] })}>
+                  <img src={d[device]} alt="" loading="lazy" />
+                </button>
+                <h4>{d.id} · {d.title}{d.id === study.selected && " (proposed)"}</h4>
+                {d.rationale && <p>{d.rationale}</p>}
+                {canDecide && d.id !== study.selected && (
+                  <button type="button" className="text-button" disabled={!!busy} onClick={() => {
+                    setFeedback(`Explore the “${d.title}” direction. ${d.rationale || ""}`.trim());
+                    setEditing(true);
+                    setRedesign(true);
+                  }}>Use this idea in a redesign</button>
+                )}
+              </div>
+            ))}
+          </div>
+          {study.reason && <p><strong>Why this proposal was selected. </strong>{study.reason}</p>}
+        </details>
+      )}
+      <details className="rec-evidence">
+        <summary>Evidence and acceptance check</summary>
+        <dl className="rec-details">
+        {[
+          ["Proposed change", item.fix],
+          ["Acceptance check", item.criterion],
+          [item.patternTitle ? "Observed pattern" : "Evidence", pattern?.signal || item.evidence],
+          [item.patternTitle ? "Potential product impact" : "Visitor impact", pattern?.risk || item.impact],
+          item.patternTitle ? ["Keep it when", pattern?.keepWhen] : ["Severity", item.severity],
+        ]
+          .filter(([, v]) => typeof v === "string" && v.trim())
+          .map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+        {references.length > 0 && (
+          <section className="rec-references" aria-label="Design references">
+            <h4>Design references</h4>
+            <ul>{references.map((ref, i) => (
+              <li key={ref.url + i}>
+                <a href={ref.url} target="_blank" rel="noreferrer">{ref.app} <ExternalLink size={12} aria-hidden="true" /></a>
+                <p>{ref.observation}</p>
+              </li>
+            ))}</ul>
+          </section>
+        )}
+      </details>
+      {canDecide && failedDevice && (
+        <p className="form-error" role="status">
+          The {failedDevice} concept could not load. Request a redesign to review a new preview.
+        </p>
+      )}
+      {canDecide &&
+        (current === "pending" || editing ? (
+          redesign ? (
+            <form
+              className="revision-inline"
+              onSubmit={(e) => {
+                e.preventDefault();
+                decide("redesign");
+              }}
+            >
+              <label>
+                Redesign feedback <small>Optional</small>
+                <textarea
+                  autoFocus
+                  rows={2}
+                  value={feedback}
+                  onChange={(e) => setFeedback(e.target.value)}
+                  placeholder="What would you like to see instead?"
+                />
+              </label>
+              <div className="action-row">
+                <button disabled={!!busy} className="primary-button">
+                  <RotateCcw size={14} />
+                  Request redesign
+                </button>
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={!!busy}
+                  onClick={() => setRedesign(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="rec-actions">
+              <button
+                className="primary-button"
+                disabled={!!busy || current === "approved" || !canApprove}
+                onClick={() => decide("approve")}
+              >
+                <Check size={14} />
+                Approve direction
+              </button>
+              <button
+                className="quiet-button"
+                disabled={!!busy}
+                onClick={() => setRedesign(true)}
+              >
+                <RotateCcw size={14} />
+                Redesign
+              </button>
+              <button
+                className="text-button"
+                disabled={!!busy || current === "kept"}
+                onClick={() => decide("keep")}
+              >
+                Keep current
+              </button>
+              {editing && (
+                <button
+                  className="text-button"
+                  onClick={() => setEditing(false)}
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          )
+        ) : (
+          <button
+            className="text-button"
+            onClick={() => setEditing(true)}
+            disabled={!!busy}
+          >
+            Change decision
+          </button>
+        ))}
+    </article>
+  );
+}
+
+function ExploreLayout({ layouts, busy, action }) {
+  const [open, setOpen] = useState(false);
+  const pages = new Map();
+  for (const layout of layouts || []) {
+    if (layout?.path && layout.role && (layout.desktop || layout.mobile))
+      pages.set(JSON.stringify([layout.path, layout.role]), layout);
+  }
+  if (!pages.size) return null;
+
+  async function submit(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const page = pages.size === 1 ? pages.values().next().value : pages.get(fields.get("page"));
+    if (!page || busy) return;
+    const ok = await action("explore_layout", {
+      path: page.path,
+      role: page.role,
+      feedback: String(fields.get("feedback") || "").trim(),
+    });
+    if (ok) setOpen(false);
+  }
+
+  return (
+    <div className="rec-explore">
+      <button
+        className="text-button"
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        disabled={!!busy}
+      >
+        Explore layout <ChevronDown size={14} aria-hidden="true" />
+      </button>
+      {open && (
+        <form className="form-fields" onSubmit={submit}>
+          <p>You can review this new layout direction separately from the audit findings.</p>
+          {pages.size > 1 && (
+            <label>
+              Reviewed page
+              <select name="page">
+                {Array.from(pages, ([key, page]) => (
+                  <option key={key} value={key}>{page.path} · {page.role}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label>
+            Design brief <small>Optional</small>
+            <textarea name="feedback" rows={2} maxLength={4000} placeholder="What layout would you like to explore?" />
+          </label>
+          <div className="action-row">
+            <button className="quiet-button" disabled={!!busy}>
+              {busy === "explore_layout" ? "Requesting…" : "Generate layout concept"}
+            </button>
+            <button type="button" className="text-button" disabled={!!busy} onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
+export function RecommendationReview({ run, busy, action, page, setPage, selectedId, selectItem, compact = false }) {
+  const [repoUrl, setRepoUrl] = useState("");
+  const items = run.recommendations || [];
+  const layouts = run.nodes?.audit?.result?.layouts || [];
+  const patterns = layouts.flatMap(layout =>
+    (layout.patterns || []).filter(pattern => pattern?.title).map(pattern => ({
+      ...pattern, path: pattern.path || layout.path || "/", role: pattern.role || layout.role || "public",
+    })));
+  const analysis = run.config?.mode === "analysis";
+  const canDecide = ["analysis_complete", "waiting_recommendations", "waiting_source"].includes(run.status);
+  const missing = items.filter(item => item.kind !== "layout" && !hasVisualPreview(item));
+  const canRender = analysis && run.status === "analysis_complete" && missing.length > 0;
+  const rendering = run.stage === "design" && ["queued", "running"].includes(run.status);
+  const baselines = run.nodes?.baseline?.result?.pages || [];
+  const measured = run.nodes?.qa?.result?.measurement?.pages || [];
+  const paths = [...new Set([...layouts, ...baselines, ...patterns, ...items].map(row => row.path || "/"))].sort();
+  const countByPath = new Map();
+  for (const item of items) {
+    const path = item.path || "/";
+    countByPath.set(path, (countByPath.get(path) || 0) + 1);
+  }
+  const activePage = paths.includes(page) ? page : "";
+  const onPage = row => !activePage || (row.path || "/") === activePage;
+  const visible = items.filter(onPage);
+  const visiblePatterns = patterns.filter(onPage);
+  const selected = visible.find(item => item.id === selectedId) || visible[0];
+  const reviewed = visible.filter(item => ["kept", "approved"].includes(item.status)).length;
+  function changePage(value) {
+    if (window.location.hash.startsWith("#recommendation-")) history.replaceState(null, "", location.pathname + location.search);
+    setPage(value);
+  }
+  function openItem(id) {
+    if (window.location.hash.startsWith("#recommendation-")) history.replaceState(null, "", location.pathname + location.search);
+    selectItem(id);
+  }
+  return (
+    <section
+      className={"panel recommendations-panel" + (compact ? " rec-home" : "")}
+      aria-label="Recommendations"
+    >
+      <header className="rec-toolbar">
+        <div>
+          <h2 id="rec-workspace-title" tabIndex={-1}>Recommendations</h2>
+          <p className="rec-count" role="status">{visible.length} {visible.length === 1 ? "recommendation" : "recommendations"}
+            {visible.length > 0 && <> · {reviewed} of {visible.length} reviewed</>}</p>
+        </div>
+        <label className="rec-filter">
+          <span>Filter by page</span>
+          <span className="rec-select"><FileText size={15} aria-hidden="true" />
+            <select value={activePage} onChange={event => changePage(event.target.value)}>
+              <option value="">All pages</option>
+              {paths.map(path => <option key={path} value={path}>
+                {path === "/" ? "Homepage (/)" : path} ({countByPath.get(path) || 0})
+              </option>)}
+            </select><ChevronDown size={14} aria-hidden="true" />
+          </span>
+        </label>
+      </header>
+      {!visible.length && <div className="rec-empty">
+        <strong>{activePage ? "No recommendations for this page" : "No recommendations"}</strong>
+        <p>{visiblePatterns.length ? "The captured patterns are available to explore." :
+          rendering ? "The worker is preparing the designs." : !items.length && ["analysis_complete", "kept"].includes(run.status) ?
+            "The audit returned no actionable findings here." : !activePage ? "Findings will appear here after the audit." : null}</p>
+        {activePage && <button type="button" className="text-button" onClick={() => changePage("")}>Show all pages</button>}
+        {!compact && canDecide && <ExploreLayout key={activePage} layouts={layouts.filter(onPage)} busy={busy} action={action} />}
+      </div>}
+      {compact ? <>
+        {visible.length > 0 && <>
+          <div className="rec-list-labels" aria-hidden="true"><span>Recommendation</span><span>Proposed change</span><span>Decision</span></div>
+          <ReviewList items={visible} onSelect={openItem} compact />
+        </>}
+        <div className="rec-home-foot"><button className="text-button" type="button" onClick={() => openItem(selected?.id || "")}>
+          Open recommendations <ChevronRight size={15} aria-hidden="true" />
+        </button></div>
+      </> : <>
+      <div className="rec-body">
+        {canRender && (
+          <div className="rec-backfill">
+            <p>{missing.length} {missing.length === 1 ? "recommendation in this review needs" : "recommendations in this review need"} visual previews.{missing.some(item => item.status === "approved") && " Previously approved text-only items will need your approval again after rendering."}</p>
+            <button className="quiet-button" disabled={!!busy} onClick={() => action("render_previews")}>Render missing previews</button>
+          </div>
+        )}
+        {run.status === "waiting_source" && (
+          <form
+            className="attach-source"
+            onSubmit={(e) => {
+              e.preventDefault();
+              action("attach_source", { repoUrl: repoUrl.trim() });
+            }}
+          >
+            <GitBranch size={19} />
+            <div>
+              <h3>Connect the source repository</h3>
+              <p>
+                The preview has approved changes. Add the matching GitHub
+                repository so the worker can build them in a local copy.
+              </p>
+              <label>
+                GitHub repository URL
+                <input
+                  required
+                  type="text"
+                  inputMode="url"
+                  placeholder="https://github.com/owner/project"
+                  value={repoUrl}
+                  onChange={(e) => setRepoUrl(e.target.value)}
+                />
+              </label>
+              <button className="primary-button" disabled={!!busy}>
+                Connect repository
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+      <div className="rec-desk" hidden={!selected}>
+        <aside className="rec-rail" aria-label="Recommendation selection">
+          <h3>Review queue</h3>
+          <ReviewList items={visible} selectedId={selected?.id} onSelect={openItem} />
+          {visible.length > 0 && <label className="rec-picker">Recommendation
+            <select value={selected?.id} onChange={event => openItem(event.target.value)}>
+              {visible.map(item => <option key={item.id} value={item.id}>{itemTitle(item)} · {decisionNames[item.status] || item.status}</option>)}
+            </select>
+          </label>}
+          {selected && canDecide && <ExploreLayout key={activePage} layouts={layouts.filter(onPage)} busy={busy} action={action} />}
+        </aside>
+        <div className="rec-sheet">
+        {items.map((item) => {
+          const matches = (page) => page.path === item.path &&
+            (page.role || "public").toLowerCase() === (item.role || "public").toLowerCase();
+          const base = baselines.find(matches);
+          return (
+            <Item
+              key={item.id + "-" + item.version}
+              item={item}
+              active={selected?.id === item.id}
+              pattern={item.patternTitle && patterns.find(pattern => matches(pattern) && pattern.title === item.patternTitle)}
+              baseline={base?.[run.baselineChoice || (run.config.repoUrl ? "local" : "supplied")]}
+              measured={item.status === "approved" ? measured.find(matches) : null}
+              rendering={rendering}
+              busy={busy}
+              canDecide={canDecide}
+              action={action}
+            />
+          );
+        })}
+        {selected && <p className="rec-guidance">{analysis ? "Analysis only. Your decisions are saved in this review." :
+          "In full implementation, approval selects the outcome and acceptance check. The visual guides the implementation."}</p>}
+        </div>
+      </div>
+      <DetectedPatterns patterns={visiblePatterns} items={visible} canPropose={canDecide || run.status === "kept"}
+        rendering={rendering} busy={busy} action={action} selectItem={selectItem} />
+      </>}
+    </section>
+  );
+}
