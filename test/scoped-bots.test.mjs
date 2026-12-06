@@ -26,6 +26,7 @@ test('rendered-page evidence produces desktop and mobile concepts in both modes 
   const lookup=async()=>references;
   const audit=await runAudit(ctx,async(_ctx,_label,_schema,prompt,data,images)=>{
     assert.doesNotMatch(JSON.stringify(data),new RegExp(raw));
+    assert.match(prompt,/Keep every text string verbatim/);
     assert.match(prompt,/Code examples, preformatted source/);
     assert.match(prompt,/intentional satire/);
     assert.deepEqual(images.map(f=>path.basename(f)),['desktop.png','mobile.png','desktop-page.png','mobile-page.png']);
@@ -45,6 +46,7 @@ test('rendered-page evidence produces desktop and mobile concepts in both modes 
       assert.equal(images,undefined);
       assert.equal(schema.properties.html,undefined);
       assert.match(prompt,/different arrangement/);
+      assert.match(prompt,/reviewed removals list is exhaustive/);
       assert.ok(!JSON.stringify(data).includes('data-proofroom-concept'));
       return {fix:data.operatorFeedback?data.concept.suggestion:'Make opening hours easy to find when contacting the team.',criterion:data.operatorFeedback?data.concept.exampleCheck:'Visitors can find the actual service hours on desktop and mobile.',journeys:[journey]};
     }
@@ -57,11 +59,12 @@ test('rendered-page evidence produces desktop and mobile concepts in both modes 
       assert.equal(PNG.sync.read(await readFile(file(frame.url))).width,width);
     }
     assert.ok(data.frames.some(f=>f.view.startsWith('current')));
-    return critique(data);
+    return {content:{issues:[],removals:[]},...await critique(data)};
   };
   const askInitial=async(_ctx,_label,schema,prompt,data,images)=>{
     assert.doesNotMatch(JSON.stringify(data),new RegExp(raw));
     assert.match(prompt,/visual inspiration/);
+    assert.match(prompt,/Keep every text string verbatim/);
     assert.ok(schema.properties.fix);
     assert.match(prompt,/complete affected section/i);
     assert.deepEqual(data.references,references);
@@ -104,6 +107,8 @@ test('rendered-page evidence produces desktop and mobile concepts in both modes 
     capture.visualAnchors=[{label:'const hidden = '+raw,top:260},{label:'Opening hours',top}];
     const source=new PNG({width,height:2500});
     source.data.fill(255);
+    if(size==='desktop')for(let y=0;y<24;y++)for(let x=720;x<750;x++)
+      source.data.set([40,110,90,255],4*(y*width+x));
     const firstRow=top-Math.round(height*0.15);
     source.data.fill(119,4*width*firstRow,4*width*(firstRow+1));
     await writeFile(file(capture.fullPage),PNG.sync.write(source));
@@ -112,13 +117,19 @@ test('rendered-page evidence produces desktop and mobile concepts in both modes 
   const contextual=await proposeRecommendation(ctx,{...item,evidence:'“Hours for weekend service calls” is hard to find.'},{},inspect(async(_ctx,_label,_schema,_prompt,data)=>{
     assert.doesNotMatch(JSON.stringify(data),new RegExp(raw));
     assert.deepEqual(data.evidence.mobile.visualAnchors,[{label:'Opening hours',top:1020}]);
-    return {...proposed,currentAnchor:{desktop:-1,mobile:0},journeys:[journey],media:[{capture:'desktopPage',left:5,top:5,right:10,bottom:10}],html:markup().replace('<h2>','<img style="position:fixed;top:8px;left:8px;width:72px;height:72px" src="proofroom-media:0"><h2>')};
+    assert.equal(_schema.properties.media.maxItems,undefined);
+    const media=Array.from({length:11},()=>({capture:'desktopPage',left:5,top:5,right:10,bottom:10}));
+    media[10]={capture:'desktopPage',left:500,top:0,right:510,bottom:5};
+    const images=media.map((_,i)=>'<img style="position:absolute;top:8px;left:'+(8+i*15)+'px;width:12px;height:32px" src="proofroom-media:'+i+'">').join('');
+    return {...proposed,currentAnchor:{desktop:-1,mobile:0},journeys:[journey],media,html:markup().replace('<h2>',images+'<h2>')};
   }),lookup);
   assert.equal((await assertPng(contextual.design.beforeDesktop,1440,[119,119,119])).height,900);
   assert.equal((await assertPng(contextual.design.beforeMobile,390,[119,119,119])).height,844);
   const withMedia=PNG.sync.read(await readFile(file(contextual.visual.desktop)));
-  const offset=(35*withMedia.width+35)*4;
-  assert.deepEqual([...withMedia.data.subarray(offset,offset+3)],[255,255,255]);
+  for(let i=0;i<11;i++) {
+    const offset=(20*withMedia.width+12+i*15)*4;
+    assert.deepEqual([...withMedia.data.subarray(offset,offset+3)],i===10?[40,110,90]:[255,255,255]);
+  }
   delete page.supplied.desktop;
   const partial=await proposeRecommendation(ctx,{...item,status:'kept',screenshot:page.supplied.mobile.screenshot},{},inspect(async(_ctx,_label,schema)=>{
     assert.equal(schema.properties.fix,undefined);
@@ -147,6 +158,17 @@ test('rendered-page evidence produces desktop and mobile concepts in both modes 
     return {verdict:'refine',assessment:'The section is empty.',refinement:'Show the actual service hours.'};
   }),lookup),/Show the actual service hours/);
   assert.equal(rejected,2);
+  await assert.rejects(()=>proposeRecommendation(ctx,item,{},inspect(async()=>({...proposed,journeys:[journey]}),()=>({
+    verdict:'ready',assessment:'Strong layout.',content:{issues:['The original image and caption are missing.'],removals:[]}
+  })),lookup),/original image and caption are missing/);
+  const removal={kind:'link',label:'Second Contact link in the same row',reason:'It overlaps the first Contact link to the same destination.'};
+  const qualified=await proposeRecommendation(ctx,item,{},inspect(async()=>({...proposed,journeys:[journey]}),()=>({
+    verdict:'ready',assessment:'The original caption and linked photo remain.',content:{issues:[],removals:[removal]}
+  })),lookup);
+  assert.deepEqual(qualified.design.removals,[removal]);
+  const approved={...item,...qualified,status:'approved'};
+  assert.deepEqual((await assembleApprovedDesign(ctx,[approved])).layouts[0].removals,[removal]);
+  await assert.rejects(assembleApprovedDesign(ctx,[{...approved,design:{...approved.design,removals:[]}}]),/changed after/);
 });
 
 test('implementation sees native sources and optional inspiration while QA judges actual renders',async t=>{
@@ -157,13 +179,15 @@ test('implementation sees native sources and optional inspiration while QA judge
   await command('git',['init','-q'],{cwd:sourceDir});
   const artifactUrl=name=>'/artifacts/'+name;
   const rationale='The contact row groups the weekday and weekend schedule at a glance.';
-  const layout={itemId:'one',path:'/',role:'Public',element:'Opening hours',summary:'Keep hours near Contact.',criteria:['Contact shows opening hours.'],rationale,desktop:artifactUrl('concept-desktop.png'),mobile:artifactUrl('concept-mobile.png'),markupId:'1',markupVersion:randomUUID()};
+  const layout={itemId:'one',path:'/',role:'Public',element:'Opening hours',beforeDesktop:artifactUrl('original.png'),summary:'Keep hours near Contact.',criteria:['Contact shows opening hours.'],rationale,desktop:artifactUrl('concept-desktop.png'),mobile:artifactUrl('concept-mobile.png'),markupId:'1',markupVersion:randomUUID()};
   const design={scope:'items',version:'approved',layouts:[layout],journeys:[]};
   const ctx={runDir,sourceDir,config:{},artifactDir:runDir,artifactUrl,frontendScope:{application:'',shared:[]},nodes:{design:{result:design}}};
   let handoff=false;
   await runImplementation(ctx,async(_ctx,_label,_schema,prompt,data,images)=>{
     handoff=true;
     assert.match(prompt,/native components/);
+    assert.deepEqual(data.approvedChanges[0].removals,[]);
+    assert.match(prompt,/empty list permits none/);
     assert.deepEqual(data.source,[{path:'index.html',text:'<button>Contact</button>'}]);
     assert.equal(data.approvedChanges[0].element,layout.element);
     assert.equal(data.approvedChanges[0].inspiration.desktop,layout.desktop);
@@ -179,7 +203,8 @@ test('implementation sees native sources and optional inspiration while QA judge
     assert.match(prompt,/visual difference alone cannot require repair/i);
     assert.doesNotMatch(JSON.stringify(data),/concept-desktop|RAW_QA_CAPTURE/);
     assert.ok(!JSON.stringify(data).includes(rationale));
-    assert.deepEqual(images.map(f=>path.basename(f)),['actual.png','mobile.png']);
+    assert.deepEqual(images.map(f=>path.basename(f)),['actual.png','mobile.png','original.png']);
+    assert.match(prompt,/Compare with the attached original/);
     return {verdict:'pass',summary:'Opening hours appear near Contact.',checks:['Hours visible.'],findings:[],unverified:[],matchedIssues:[]};
   });
   assert.equal(qa.pass,true);

@@ -8,6 +8,7 @@ import { assembleApprovedDesign, proposeRecommendation } from '../lib/bots.mjs';
 
 const item={id:'scale',version:'v1',kind:'layout-craft',role:'Public',path:'/',element:'Scale workspace',fix:'Group the base and ratio with their scale.',criterion:'The selected base and ratio are visible with the resulting scale.'};
 const frame={currentView:{desktop:'first viewport',mobile:'first viewport'},currentAnchor:{desktop:-1,mobile:-1}};
+const intact={issues:[],removals:[]};
 const lookup=async()=>({status:'not needed',items:[]});
 const journey={name:'Inspect scale',steps:[{action:'expect',selector:'text="Base"',value:''}],mocks:[]};
 function concept(id,refined=false){
@@ -54,13 +55,13 @@ test('independent critic sees actual responsive A/B renders and only the winning
         }
         frames[view]={url,color:[...image.data.subarray(0,3)]};
       }
-      assert.deepEqual(Object.keys(frames),['currentDesktop','currentMobile','ADesktop','AMobile','BDesktop','BMobile']);
+      assert.deepEqual(Object.keys(frames),['currentDesktop','currentMobile','ADesktop','AMobile','AFullDesktop','AFullMobile','BDesktop','BMobile']);
       assert.deepEqual(frames.ADesktop.color,[34,51,68]);
       assert.deepEqual(frames.AMobile.color,[34,51,68]);
       assert.deepEqual(frames.BDesktop.color,reviews.length?[20,158,120]:[221,221,221]);
       assert.deepEqual(frames.BMobile.color,frames.BDesktop.color);
       reviews.push(frames);
-      return {selected:'B',verdict:reviews.length===1?'refine':'ready',assessment:'The specimens lead at both widths and the controls remain grouped below.',refinement:'Distinguish the beginning of the specimen.'};
+      return {content:{A:intact,B:intact},selected:'B',verdict:reviews.length===1?'refine':'ready',assessment:'The specimens lead at both widths and the controls remain grouped below.',refinement:'Distinguish the beginning of the specimen.'};
     }
     if(label.startsWith('Refining composition')){
       assert.equal(data.selected,'B');
@@ -104,12 +105,13 @@ test('independent critic sees actual responsive A/B renders and only the winning
     if(schema.properties.selected){
       assert.deepEqual(data.requestedPrior,[{id:'A',title:requested.title}]);
       assert.ok(data.frames.some(f=>f.view==='previousAMobile' && f.url===requested.mobile));
-      return {selected:'A',verdict:'ready',assessment:'Controls and specimen share the requested workspace.',refinement:''};
+      return {content:{A:intact,B:{issues:['An illustration is missing.'],removals:[]}},selected:'A',verdict:'ready',assessment:'Controls and specimen share the requested workspace.',refinement:''};
     }
     assert.match(label,/Preparing approval outcome/);
     return {fix:item.fix,criterion:item.criterion,journeys:[journey]};
   },lookup);
   assert.equal(revision.design.exploration.selected,'A');
+  assert.deepEqual(revision.design.exploration.directions.map(d=>d.id),['A']);
   assert.notEqual(revision.visual.desktop,requested.desktop);
   assert.equal(revision.fix,proposal.fix);
 });
@@ -122,7 +124,7 @@ test('explicit exploration can select one surviving composition and rejects a pa
     if(schema.properties.A)return {...frame,A:{},B:concept('B')};
     assert.deepEqual(schema.properties.selected.enum,['B']);
     assert.deepEqual(data.frames.map(f=>f.view),['currentDesktop','BDesktop','BMobile']);
-    return {selected:'B',verdict:'ready',assessment:'The specimen now leads the controls.',refinement:''};
+    return {content:{B:intact},selected:'B',verdict:'ready',assessment:'The specimen now leads the controls.',refinement:''};
   };
   const proposal=await proposeRecommendation(ctx,layout,{},ask,lookup);
   assert.equal(proposal.design.title,concept('B').title);

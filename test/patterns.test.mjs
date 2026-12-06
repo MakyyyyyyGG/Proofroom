@@ -44,7 +44,7 @@ test('pattern review inventories every specimen, isolates its pixels, and render
       return {fix:'Compare seven treatments.',criterion:'All variants are distinguishable.'};
     }
     assert.ok(images.every(file=>!/hero|site\.png/.test(file)));
-    if(label.startsWith('Reviewing'))return {verdict:'ready',assessment:'The component is readable.',refinement:''};
+    if(label.startsWith('Reviewing'))return {content:{issues:[],removals:[]},verdict:'ready',assessment:'The component is readable.',refinement:''};
     assert.match(prompt,/Design only the component/);
     assert.equal(data.evidence.desktop.layoutWidth,656);
     assert.deepEqual(images.map(f=>path.basename(f)),['desktop-1.png','mobile-1.png']);

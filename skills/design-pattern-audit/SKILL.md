@@ -44,6 +44,8 @@ Use these as comparisons when the same signals appear in a capture. Counts, colo
 
 ## Writing a finding
 
+Keep redesign suggestions within the section’s existing content. Preserve its exact wording, imagery and captions at each viewport. Use the examples above for layout and emphasis. If the only remedy would require new copy, a replacement image or deleting content, omit that recommendation. A button or link may be proposed for removal when you can identify it and explain a specific, observed implementation defect. Preserve the underlying article text or image when unlinking it.
+
 Name one element in plain language. Give the route or specimen, role and capture. Cite the words, repeated marks, grouping or sequence another reviewer could point to. Explain the specific decision affected. For a teaching specimen, distinguish the observed demonstration from its hypothetical product consequence. Reserve claims of an actual usability failure for the product where it was observed.
 
 Offer the smallest change that helps the visitor make that decision, with a visible pass criterion. For example, a proposed dispatch queue passes when a dispatcher can identify an overdue job by its text label with color hidden. Choose a reference pattern for the same task if requested. Group repeated instances of the same problem. Give separate controls with separate remedies their own findings. Record meaningful exceptions to preserve and disclose missing views or untested behavior.

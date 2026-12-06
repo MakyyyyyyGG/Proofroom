@@ -327,6 +327,14 @@ function Item({ item, active, pattern, baseline, measured, rendering, canDecide,
           <p>{rationale}</p>
         </div>
       )}
+      {item.design?.removals?.length > 0 && (
+        <section className="rec-direction" aria-label="Proposed control removals">
+          <h4>Controls this change would remove</h4>
+          <ul>{item.design.removals.map(({kind,label,reason}, i) => (
+            <li key={i}><strong>{label}</strong> ({kind}) — {reason}</li>
+          ))}</ul>
+        </section>
+      )}
       {concepts.length > 1 && (
         <details className="concept-study">
           <summary>Compare the two design directions</summary>
@@ -340,6 +348,9 @@ function Item({ item, active, pattern, baseline, measured, rendering, canDecide,
                 </button>
                 <h4>{d.id} · {d.title}{d.id === study.selected && " (proposed)"}</h4>
                 {d.rationale && <p>{d.rationale}</p>}
+                {d.id !== study.selected && d.removals?.map(({kind,label,reason}, i) => (
+                  <p key={i}>Removes the {kind} “{label}”. {reason}</p>
+                ))}
                 {canDecide && d.id !== study.selected && (
                   <button type="button" className="text-button" disabled={!!busy} onClick={() => {
                     setFeedback(`Explore the “${d.title}” direction. ${d.rationale || ""}`.trim());

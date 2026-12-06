@@ -36,6 +36,8 @@ The selected CLI uses its configured account for model processing. The auditor a
 
 ## Design guidance
 
+A redesign keeps the original section’s wording, values, images and captions on desktop and mobile. It can change their arrangement, spacing and visual emphasis. The visual reviewer checks each proposed direction against the original. Removing a poorly implemented button or link is the only content exception. The recommendation names the control and explains the observed problem before approval. Removing a link from an image or a passage of text keeps the image or passage in the redesigned section.
+
 Ordinary reviews also examine alignment, spacing, grouping, clipping and reading order. The auditor checks the screenshots against visible element bounds in CSS pixels at each viewport. Findings identify the elements involved and how their relationship affects a visitor's task. A mobile-only finding opens on its mobile capture.
 
 For layout findings and **Explore layout**, the designer renders two compositions for the same content. An independent critic compares them on desktop and mobile and can request a revision. **Compare the two design directions** shows the alternatives, the proposed direction and why it was chosen. You can use the other concept as a revision brief. Only the individually approved proposal and its visitor outcome proceed to implementation in full mode.
