@@ -32,6 +32,7 @@ import {
   recommendationStates,
 } from "../components/recommendations";
 import { Modal, NewReview } from "../components/review-form";
+import { DesignMemory } from "../components/design-memory";
 import { LlmConnection, providerNames } from "../components/llm-connection";
 import {
   Activity,
@@ -438,6 +439,7 @@ export default function Studio() {
             </p>
           </div>
           <div className="studio-actions">
+          <button type="button" className="quiet-button" onClick={() => setModal("design-memory")}>Design memory</button>
           <button type="button" className="quiet-button llm-button" onClick={() => setModal("connect")}>
             <Plug size={16} aria-hidden="true" />
             {index.llmConnection ? "LLM · " + providerNames[index.llmConnection.provider] : "Connect LLM"}
@@ -822,6 +824,7 @@ export default function Studio() {
       {modal === "new" && (
         <NewReview create={create} providerName={providerNames[index.llmConnection?.provider]} close={() => setModal("")} />
       )}
+      {modal === "design-memory" && <DesignMemory api={api} close={() => setModal("")} />}
       {["connect", "connect-new"].includes(modal) && <LlmConnection api={api} close={() => setModal("")}
         connected={connection => {
           setIndex(previous => ({...previous,llmConnection:connection}));

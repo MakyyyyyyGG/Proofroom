@@ -2,7 +2,8 @@ import path from 'node:path';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
-import { createRun, dataDir, getRun, listRuns, getLlmConnection, saveLlmConnection } from '../../../lib/store.mjs';
+import { createRun, dataDir, db, getRun, listRuns, getLlmConnection, saveLlmConnection } from '../../../lib/store.mjs';
+import { memoryPage } from '../../../lib/design-memory.mjs';
 import { listProviders, verifyProvider } from '../../../lib/llm.mjs';
 import { applyAction } from '../../../lib/actions.mjs';
 
@@ -36,6 +37,11 @@ export async function GET(req,{params}) {
   if(!localRequest(req))return json({error:'Open Proofroom on localhost.'},403);
   try {
     const {parts}=await params;
+    if(parts.length===1 && parts[0]==='design-memory') {
+      const before=Number(new URL(req.url).searchParams.get('before') || 0);
+      if(!Number.isSafeInteger(before) || before<0)throw Error('Invalid memory page.');
+      return json(memoryPage(db(),before));
+    }
     if(parts.length===1 && parts[0]==='llm')return json({providers:await listProviders(),connection:getLlmConnection()});
     if(parts[0]==='artifacts')return await artifact(parts);
     if(parts[0]==='runs' && parts.length===1)return json(listRuns());
@@ -54,6 +60,11 @@ export async function POST(req,{params}) {
   try {
     const {parts}=await params;
     const body=await req.json();
+    if(parts.length===1 && parts[0]==='design-memory') {
+      if(body.action!=='forget' || !Number.isSafeInteger(body.id) || body.id<=0)throw Error('Choose a saved decision to forget.');
+      db().prepare('DELETE FROM design_feedback WHERE id=?').run(body.id);
+      return json(memoryPage(db()));
+    }
     if(parts.length===1 && parts[0]==='llm') {
       await verifyProvider(body.provider);
       return json(saveLlmConnection(body.provider));

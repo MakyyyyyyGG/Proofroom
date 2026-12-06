@@ -1985,6 +1985,12 @@ details[open] > summary svg {
   font-weight: 400;
   color: var(--muted);
 }
+.revision-inline .share-note {display:flex;align-items:center;gap:8px;font-weight:400;}
+.share-note input {margin:0;accent-color:var(--cobalt);}
+.design-memory {overflow-wrap:anywhere;}
+.design-memory p {margin:0 0 10px;}
+.design-memory article {padding:12px 0;border-top:1px solid var(--line);}
+.design-memory article small {display:block;margin:3px 0 8px;color:var(--muted);}
 .attach-source {
   display: flex;
   align-items: flex-start;

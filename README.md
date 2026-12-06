@@ -34,6 +34,12 @@ Each review stores its state, visual evidence, proposals and worker checkpoints 
 
 The selected CLI uses its configured account for model processing. The auditor and designer work from rendered browser evidence. In full mode the implementer reads relevant source files after approval. Independent QA checks the implemented site against the agreed outcomes, responsive behavior, and accessibility. The reviewer can retrieve Vercel's Web Interface Guidelines. The optional Mobbin connector is available with Codex.
 
+## Learning from your decisions
+
+Approve direction, Redesign and Keep current record your assessment of that particular proposal. Add an optional decision note to say why. Proofroom gives the designer up to four related decisions from the same project when preparing the next recommendation, including a revision. For a different project it can use notes you explicitly shared and counts for a design technique seen on at least two other projects with a matching finding type and viewport. Shared technique counts contain no project copy, URLs or screenshots. Existing saved approvals and keeps can inform the same project. Pending proposals contribute no feedback.
+
+Open **Design memory** to inspect saved decisions, compare the outcomes of the latest and previous groups of 20 decided versions, or forget an entry. This memory lives in the local Proofroom database. Relevant examples are sent to your selected model provider when generating a new recommendation. Each new recommendation still needs its own evidence, content check and approval. The Evidence and acceptance check panel shows whether the designer received past feedback.
+
 ## Design guidance
 
 A redesign keeps the original section’s wording, values, images and captions on desktop and mobile. It can change their arrangement, spacing and visual emphasis. The visual reviewer checks each proposed direction against the original. Removing a poorly implemented button or link is the only content exception. The recommendation names the control and explains the observed problem before approval. Removing a link from an image or a passage of text keeps the image or passage in the redesigned section.

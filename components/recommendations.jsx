@@ -181,6 +181,8 @@ function Item({ item, active, pattern, baseline, measured, rendering, canDecide,
   const [redesign, setRedesign] = useState(false);
   const [editing, setEditing] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [shareNote, setShareNote] = useState(false);
   const [device, setDevice] = useState(item.viewport === "mobile" ? "mobile" : "desktop");
   const [zoom, setZoom] = useState(null);
   const [imageStates, setImageStates] = useState({});
@@ -230,17 +232,28 @@ function Item({ item, active, pattern, baseline, measured, rendering, canDecide,
       decision,
       id: item.id,
       version: item.version,
-      ...(decision === "redesign" && feedback.trim()
-        ? { feedback: feedback.trim() }
+      ...(feedback.trim()
+        ? { feedback: feedback.trim(), shareNote }
         : {}),
     });
     if (ok) {
       setRedesign(false);
       setEditing(false);
       setFeedback("");
+      setNoteOpen(false);
+      setShareNote(false);
     }
   }
   const current = item.status || "pending";
+  const noteField = <div className="revision-inline">
+    <label>{redesign ? "Redesign feedback" : "Decision note"} <small>Optional</small>
+      <textarea rows={2} maxLength={4000} autoFocus={redesign} value={feedback}
+        onChange={e => setFeedback(e.target.value)}
+        placeholder={redesign ? "What would you like to see instead?" : "What made this direction work or miss the mark?"} />
+    </label>
+    <label className="share-note"><input type="checkbox" checked={shareNote} disabled={!feedback.trim()}
+      onChange={e => setShareNote(e.target.checked)} /> Use this note on other projects</label>
+  </div>;
   return (
     <article className="recommendation" id={`recommendation-${item.id}`} tabIndex={-1}>
       <div className="rec-header">
@@ -366,6 +379,11 @@ function Item({ item, active, pattern, baseline, measured, rendering, canDecide,
       )}
       <details className="rec-evidence">
         <summary>Evidence and acceptance check</summary>
+        {item.design?.memorySources && <p className="small-muted">Design memory consulted · {[
+          [item.design.memorySources.projectDecisions,"project decision"],
+          [item.design.memorySources.sharedNotes,"shared note"],
+          [item.design.memorySources.patterns,"recurring technique"],
+        ].filter(([count]) => count).map(([count,label]) => count+" "+label+(count===1?"":"s")).join(" · ")}</p>}
         <dl className="rec-details">
         {[
           ["Proposed change", item.fix],
@@ -403,22 +421,12 @@ function Item({ item, active, pattern, baseline, measured, rendering, canDecide,
         (current === "pending" || editing ? (
           redesign ? (
             <form
-              className="revision-inline"
               onSubmit={(e) => {
                 e.preventDefault();
                 decide("redesign");
               }}
             >
-              <label>
-                Redesign feedback <small>Optional</small>
-                <textarea
-                  autoFocus
-                  rows={2}
-                  value={feedback}
-                  onChange={(e) => setFeedback(e.target.value)}
-                  placeholder="What would you like to see instead?"
-                />
-              </label>
+              {noteField}
               <div className="action-row">
                 <button disabled={!!busy} className="primary-button">
                   <RotateCcw size={14} />
@@ -428,17 +436,19 @@ function Item({ item, active, pattern, baseline, measured, rendering, canDecide,
                   type="button"
                   className="quiet-button"
                   disabled={!!busy}
-                  onClick={() => setRedesign(false)}
+                  onClick={() => {setRedesign(false);setNoteOpen(false);setFeedback("");setShareNote(false);}}
                 >
                   Cancel
                 </button>
               </div>
             </form>
           ) : (
+            <>
+            {noteOpen ? noteField : <button type="button" className="text-button" onClick={() => setNoteOpen(true)}>Add a decision note</button>}
             <div className="rec-actions">
               <button
                 className="primary-button"
-                disabled={!!busy || current === "approved" || !canApprove}
+                disabled={!!busy || (current === "approved" && !feedback.trim()) || !canApprove}
                 onClick={() => decide("approve")}
               >
                 <Check size={14} />
@@ -454,7 +464,7 @@ function Item({ item, active, pattern, baseline, measured, rendering, canDecide,
               </button>
               <button
                 className="text-button"
-                disabled={!!busy || current === "kept"}
+                disabled={!!busy || (current === "kept" && !feedback.trim())}
                 onClick={() => decide("keep")}
               >
                 Keep current
@@ -462,12 +472,13 @@ function Item({ item, active, pattern, baseline, measured, rendering, canDecide,
               {editing && (
                 <button
                   className="text-button"
-                  onClick={() => setEditing(false)}
+                  onClick={() => {setEditing(false);setNoteOpen(false);setFeedback("");setShareNote(false);}}
                 >
                   Cancel
                 </button>
               )}
             </div>
+            </>
           )
         ) : (
           <button
