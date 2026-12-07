@@ -460,6 +460,10 @@ export function Coverage({ run }) {
                       {p.baseline && (
                         <>
                           <h4>Baseline</h4>
+                          {["supplied","local"].flatMap(source => ["desktop","mobile"].map(device => {
+                            const note=p.baseline?.[source]?.[device]?.motionNote;
+                            return note && <p key={source+device}>{label(source)} {device} capture. {note}</p>;
+                          }))}
                           <Assets value={p.baseline} />
                         </>
                       )}
