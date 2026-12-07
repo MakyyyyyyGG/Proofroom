@@ -199,13 +199,15 @@ function DetectedPatterns({ patterns, items, canPropose, rendering, busy, action
   );
 }
 
-function Item({ item, active, pattern, baseline, measured, pipeline, rendering, canDecide, canRequest, busy, action }) {
+function Item({ item, active, queueDevice, pattern, baseline, measured, pipeline, rendering, canDecide, canRequest, busy, action }) {
   const [redesign, setRedesign] = useState(false);
   const [editing, setEditing] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
   const [shareNote, setShareNote] = useState(false);
-  const [device, setDevice] = useState(item.viewport === "mobile" ? "mobile" : "desktop");
+  const [preview, setPreview] = useState(null);
+  const device = preview?.queueDevice === queueDevice ? preview.device :
+    queueDevice === "all" ? (item.viewport === "mobile" ? "mobile" : "desktop") : queueDevice;
   const [zoom, setZoom] = useState(null);
   const [imageStates, setImageStates] = useState({});
   if (!active) return null;
@@ -320,7 +322,7 @@ function Item({ item, active, pattern, baseline, measured, pipeline, rendering, 
       <div className="rec-comparison">
         <div className="rec-device" role="group" aria-label={`Preview size for ${heading}`}>
           {[["desktop", Monitor, "Desktop"], ["mobile", Smartphone, "Mobile"]].map(([size, Icon, label]) => (
-            <button key={size} type="button" aria-pressed={device === size} onClick={() => setDevice(size)}>
+            <button key={size} type="button" aria-pressed={device === size} onClick={() => setPreview({queueDevice, device:size})}>
               <Icon size={14} aria-hidden="true" /> {label}
             </button>
           ))}
@@ -600,6 +602,7 @@ function ExploreLayout({ layouts, busy, action }) {
 
 export function RecommendationReview({ run, busy, action, page, setPage, selectedId, selectItem, compact = false }) {
   const [repoUrl, setRepoUrl] = useState("");
+  const [queueDevice, setQueueDevice] = useState("all");
   const items = run.recommendations || [];
   const layouts = run.nodes?.audit?.result?.layouts || [];
   const patterns = layouts.flatMap(layout =>
@@ -636,7 +639,18 @@ export function RecommendationReview({ run, busy, action, page, setPage, selecte
   const visiblePatterns = patterns.filter(onPage);
   const webUiFindings = visible.filter(item => item.kind === "design-pattern" && !item.patternTitle);
   const checkedWebUi = layouts.filter(layout => onPage(layout) && layout.webUiReviewed);
-  const selected = visible.find(item => item.id === selectedId) || visible[0];
+  const matchesDevice = (item, device) => device === "all" || item.viewport === "both" || item.viewport === device;
+  const requested = visible.find(item => item.id === selectedId);
+  // Direct links and pattern-index selections can open findings outside the current device filter.
+  const activeDevice = requested && !matchesDevice(requested, queueDevice) ? "all" : queueDevice;
+  const queue = visible.filter(item => matchesDevice(item, activeDevice));
+  const queueGroups = findingsByViewport(queue);
+  const selected = requested || queue[0];
+  function changeDevice(device) {
+    setQueueDevice(device);
+    const next = selected && matchesDevice(selected, device) ? selected : visible.find(item => matchesDevice(item, device));
+    openItem(next?.id || "");
+  }
   const reviewed = visible.filter(item => ["kept", "approved"].includes(item.status)).length;
   function changePage(value) {
     if (window.location.hash.startsWith("#recommendation-")) history.replaceState(null, "", location.pathname + location.search);
@@ -750,13 +764,23 @@ export function RecommendationReview({ run, busy, action, page, setPage, selecte
           </form>
         )}
       </div>
-      <div className="rec-desk" hidden={!selected}>
+      <div className="rec-desk" hidden={!visible.length}>
         <aside className="rec-rail" aria-label="Recommendation selection">
-          <h3>Review queue</h3>
-          <ReviewList groups={groups} selectedId={selected?.id} onSelect={openItem} pipeline={pipeline} />
-          {visible.length > 0 && <label className="rec-picker">Recommendation
+          <div className="rec-rail-head">
+            <h3>Review queue</h3>
+            <div className="rec-device" role="group" aria-label="Filter findings by device">
+              {["all","mobile","desktop"].map(size => <button key={size} type="button"
+                aria-pressed={activeDevice === size} onClick={() => changeDevice(size)}>
+                {{all:"All",mobile:"Mobile",desktop:"Desktop"}[size]}
+              </button>)}
+            </div>
+          </div>
+          <div className="rec-rail-scroll" key={activePage + ":" + activeDevice} role="region" aria-label="Findings list" tabIndex={0}>
+            <ReviewList groups={queueGroups} selectedId={selected?.id} onSelect={openItem} pipeline={pipeline} />
+          </div>
+          {queue.length > 0 && <label className="rec-picker">Recommendation
             <select value={selected?.id} onChange={event => openItem(event.target.value)}>
-              {groups.map(({key,heading,items}) => <optgroup key={key} label={heading}>
+              {queueGroups.map(({key,heading,items}) => <optgroup key={key} label={heading}>
                 {items.map(item => <option key={item.id} value={item.id}>{itemTitle(item)} · {stateLabel(item, pipeline)}</option>)}
               </optgroup>)}
             </select>
@@ -764,6 +788,7 @@ export function RecommendationReview({ run, busy, action, page, setPage, selecte
           {selected && canExplore && <ExploreLayout key={activePage} layouts={layouts.filter(onPage)} busy={busy} action={action} />}
         </aside>
         <div className="rec-sheet">
+        {!selected && <p role="status">No {activeDevice} findings for the selected pages.</p>}
         {items.map((item) => {
           const matches = (page) => page.path === item.path &&
             (page.role || "public").toLowerCase() === (item.role || "public").toLowerCase();
@@ -773,6 +798,7 @@ export function RecommendationReview({ run, busy, action, page, setPage, selecte
               key={item.id + "-" + item.version}
               item={item}
               active={selected?.id === item.id}
+              queueDevice={activeDevice}
               pattern={item.patternTitle && patterns.find(pattern => matches(pattern) && pattern.title === item.patternTitle)}
               baseline={base?.[run.baselineChoice || (run.config.repoUrl ? "local" : "supplied")]}
               measured={item.status === "approved" ? measured.find(matches) : null}
