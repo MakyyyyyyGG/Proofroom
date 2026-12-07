@@ -2,6 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { runAudit } from '../lib/bots.mjs';
+import { findingsByViewport } from '../lib/finding-viewport.mjs';
+
+test('device queues keep independent findings on the same element and count shared findings once',()=>{
+  const items=['desktop','mobile','both',undefined,'mobile'].map((viewport,id)=>({element:'Navigation',viewport,id}));
+  assert.deepEqual(findingsByViewport(items).map(group=>[group.key,group.items.map(item=>item.id)]),[
+    ['mobile',[1,4]],['desktop',[0]],['both',[2]],['unspecified',[3]]
+  ]);
+  assert.deepEqual(findingsByViewport([]),[]);
+});
 
 test('a mobile spacing finding retains the affected capture and rendered geometry',async()=>{
   const artifactUrl=name=>'/api/artifacts/demo/'+name;

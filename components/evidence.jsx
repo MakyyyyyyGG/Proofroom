@@ -10,6 +10,7 @@ import {
   Search,
 } from "lucide-react";
 import { displayStatus, stagesFor } from "./workflow";
+import { findingsByViewport } from "../lib/finding-viewport.mjs";
 
 function label(s) {
   return String(s)
@@ -157,7 +158,12 @@ export function Evidence({ run, stage }) {
           result[k].length > 0 && (
             <section key={k}>
               <h4>{title}</h4>
-              <ReadItems items={result[k]} />
+              {stage === "audit" && k === "findings" ? findingsByViewport(result[k]).map(group => (
+                <section key={group.key} aria-label={group.heading}>
+                  <h5>{group.heading} ({group.items.length})</h5>
+                  <ReadItems items={group.items} />
+                </section>
+              )) : <ReadItems items={result[k]} />}
             </section>
           ),
       )}

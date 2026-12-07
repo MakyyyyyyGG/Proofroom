@@ -15,6 +15,7 @@ import {
   ZoomIn,
 } from "lucide-react";
 import { hasVisualPreview } from "../lib/visual-preview.mjs";
+import { findingViewport, findingsByViewport } from "../lib/finding-viewport.mjs";
 import { Modal } from "./review-form";
 
 export const recommendationStates = [
@@ -57,11 +58,20 @@ function stateLabel(item, pipeline) {
   return decisionNames[item.status] || item.status;
 }
 
-function ReviewList({items, selectedId, onSelect, compact, pipeline}) {
+function ReviewList({groups, selectedId, onSelect, compact, pipeline}) {
+  return <div className="rec-viewport-groups">{groups.map(({ key, heading, items }) => (
+    <section key={key} aria-label={heading} className="rec-viewport-section">
+      <h4>{heading} <span>({items.length})</span></h4>
+      <ReviewRows items={items} heading={heading} selectedId={selectedId} onSelect={onSelect} compact={compact} pipeline={pipeline} />
+    </section>
+  ))}</div>;
+}
+
+function ReviewRows({items, heading, selectedId, onSelect, compact, pipeline}) {
   return (
-    <ul className="rec-list" aria-label="Review queue">
+    <ul className="rec-list" aria-label={heading}>
       {items.map(item => {
-        const image = item.visual?.desktop || item.screenshot;
+        const image = item.visual?.[item.viewport === "mobile" ? "mobile" : "desktop"] || item.screenshot;
         const state = item.status || "pending";
         return (
           <li key={item.id}>
@@ -272,6 +282,7 @@ function Item({ item, active, pattern, baseline, measured, pipeline, rendering, 
         <div>
           <div className="rec-location">
             <FileText size={13} aria-hidden="true" /><code>{item.path || "/"}</code>
+            <span>{findingViewport(item).label}</span>
             {itemKind(item) && <span>{itemKind(item)}</span>}
             {item.role && item.role.toLowerCase() !== "public" && <span>{item.role}</span>}
           </div>
@@ -620,6 +631,7 @@ export function RecommendationReview({ run, busy, action, page, setPage, selecte
   const onPage = row => !activePage || coveredPaths(row).includes(activePage);
   const visible = items.filter(onPage);
   if (pipeline) visible.sort((left,right) => Number(hasVisualPreview(right)) - Number(hasVisualPreview(left)));
+  const groups = findingsByViewport(visible);
   const visiblePatterns = patterns.filter(onPage);
   const selected = visible.find(item => item.id === selectedId) || visible[0];
   const reviewed = visible.filter(item => ["kept", "approved"].includes(item.status)).length;
@@ -666,7 +678,7 @@ export function RecommendationReview({ run, busy, action, page, setPage, selecte
       {compact ? <>
         {visible.length > 0 && <>
           <div className="rec-list-labels" aria-hidden="true"><span>Recommendation</span><span>Proposed change</span><span>Decision</span></div>
-          <ReviewList items={visible} onSelect={openItem} pipeline={pipeline} compact />
+          <ReviewList groups={groups} onSelect={openItem} pipeline={pipeline} compact />
         </>}
         <div className="rec-home-foot"><button className="text-button" type="button" onClick={() => openItem(selected?.id || "")}>
           Open recommendations <ChevronRight size={15} aria-hidden="true" />
@@ -729,10 +741,12 @@ export function RecommendationReview({ run, busy, action, page, setPage, selecte
       <div className="rec-desk" hidden={!selected}>
         <aside className="rec-rail" aria-label="Recommendation selection">
           <h3>Review queue</h3>
-          <ReviewList items={visible} selectedId={selected?.id} onSelect={openItem} pipeline={pipeline} />
+          <ReviewList groups={groups} selectedId={selected?.id} onSelect={openItem} pipeline={pipeline} />
           {visible.length > 0 && <label className="rec-picker">Recommendation
             <select value={selected?.id} onChange={event => openItem(event.target.value)}>
-              {visible.map(item => <option key={item.id} value={item.id}>{itemTitle(item)} · {stateLabel(item, pipeline)}</option>)}
+              {groups.map(({key,heading,items}) => <optgroup key={key} label={heading}>
+                {items.map(item => <option key={item.id} value={item.id}>{itemTitle(item)} · {stateLabel(item, pipeline)}</option>)}
+              </optgroup>)}
             </select>
           </label>}
           {selected && canExplore && <ExploreLayout key={activePage} layouts={layouts.filter(onPage)} busy={busy} action={action} />}

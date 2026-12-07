@@ -1541,6 +1541,10 @@ details[open] > summary svg {
 .rec-rail .rec-explore { margin: 12px 6px 0; }
 .rec-rail .rec-explore form { padding: 10px 0; border: 0; background: transparent; }
 .rec-list { margin: 0; padding: 0; list-style: none; }
+.rec-viewport-section > h4 { margin: 0; padding: 10px 9px 5px; font-size: 13px; }
+.rec-viewport-section > h4 span { color: var(--muted); font-weight: 400; }
+.rec-viewport-section + .rec-viewport-section { margin-top: 8px; border-top: 1px solid var(--line); }
+.rec-home .rec-viewport-section > h4 { padding-inline: calc(clamp(12px, 2vw, 32px) + 6px); }
 .rec-list-row {
   width: 100%; display: grid; grid-template-columns: 48px minmax(0, 1fr);
   column-gap: 11px; row-gap: 4px; align-items: center; padding: 12px 9px; border: 0;
@@ -2059,7 +2063,7 @@ details[open] > summary svg {
   .rec-home .rec-list-row { grid-template-columns: 60px minmax(0, 1fr) auto 18px; }
   .rec-desk { grid-template-columns: minmax(0, 1fr); }
   .rec-rail { display: flex; align-items: start; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 16px; }
-  .rec-rail > h3, .rec-rail > .rec-list { display: none; }
+  .rec-rail > h3, .rec-rail > .rec-viewport-groups { display: none; }
   .rec-picker { display: grid; gap: 3px; color: var(--muted); font-size: 12px; flex: 1 1 240px; min-width: 0; }
   .rec-picker select { padding: 6px; }
   .rec-rail .rec-explore { margin: 15px 0 0; }
