@@ -10,6 +10,7 @@ import {
   Search,
 } from "lucide-react";
 import { displayStatus, stagesFor } from "./workflow";
+import { findingsByViewport } from "../lib/finding-viewport.mjs";
 
 function label(s) {
   return String(s)
@@ -157,7 +158,12 @@ export function Evidence({ run, stage }) {
           result[k].length > 0 && (
             <section key={k}>
               <h4>{title}</h4>
-              <ReadItems items={result[k]} />
+              {stage === "audit" && k === "findings" ? findingsByViewport(result[k]).map(group => (
+                <section key={group.key} aria-label={group.heading}>
+                  <h5>{group.heading} ({group.items.length})</h5>
+                  <ReadItems items={group.items} />
+                </section>
+              )) : <ReadItems items={result[k]} />}
             </section>
           ),
       )}
@@ -354,6 +360,12 @@ export function Coverage({ run }) {
   const excluded = run?.nodes?.discover?.result?.excluded || [];
   const baseline = run?.nodes?.baseline?.result?.pages || [];
   const qa = run?.nodes?.qa?.result?.measurement?.pages || [];
+  const auditLayouts = run?.config?.pipelineVersion === 1 ? run.nodes.audit.result?.layouts || [] : [];
+  const audited = new Map();
+  for (const layout of auditLayouts) {
+    for (const route of layout.affectedPaths || [layout.path])
+      audited.set((layout.role || "public").toLowerCase() + " " + route, layout);
+  }
   const byKey = new Map();
   for (const [step, rows] of [
     ["inventory", discover],
@@ -415,6 +427,7 @@ export function Coverage({ run }) {
             </div>
             {filtered.map((p) => {
               const last = p.qa || p.baseline || p.inventory;
+              const audit = audited.get(p.role.toLowerCase() + " " + p.path);
               const status =
                 last.status ||
                 (last.blocked
@@ -436,15 +449,21 @@ export function Coverage({ run }) {
                     <span>{p.path}</span>
                     <span>{p.role}</span>
                     <span>
-                      {displayStatus(status)} <ChevronDown size={13} />
+                      {audit && !p.qa ? "Audited" : displayStatus(status)} <ChevronDown size={13} />
                     </span>
                   </button>
                   {expanded === p.key && (
                     <div className="route-details">
                       {last.reason && <p>{readable(last.reason)}</p>}
+                      {audit && <p>{audit.path === p.path ? "Audit evidence reviewed for this page." :
+                        <>Equivalent audit evidence reviewed on <code>{audit.path}</code>.</>}</p>}
                       {p.baseline && (
                         <>
                           <h4>Baseline</h4>
+                          {["supplied","local"].flatMap(source => ["desktop","mobile"].map(device => {
+                            const note=p.baseline?.[source]?.[device]?.motionNote;
+                            return note && <p key={source+device}>{label(source)} {device} capture. {note}</p>;
+                          }))}
                           <Assets value={p.baseline} />
                         </>
                       )}
@@ -478,6 +497,36 @@ export function Coverage({ run }) {
   );
 }
 
+function duration(ms) {
+  const seconds=Math.round(ms/1000);
+  return seconds<60 ? seconds+"s" : Math.floor(seconds/60)+"m "+(seconds%60)+"s";
+}
+
+function PipelineTimings({pipeline}) {
+  const started=Date.parse(pipeline.startedAt);
+  const milestones=[
+    ["First concept", pipeline.readyAt?.[0]], ["Third concept", pipeline.readyAt?.[2]],
+    ["Audit finished",pipeline.auditCompletedAt],
+  ].filter(([,time])=>Number.isFinite(started) && Number.isFinite(Date.parse(time)));
+  const timings=pipeline.timings || [];
+  if(!milestones.length && !timings.length) return null;
+  return (
+    <details className="step-inputs panel-padding">
+      <summary>Review timings <ChevronDown size={14} /></summary>
+      {milestones.length > 0 && <dl>{milestones.map(([name,time]) => (
+        <div key={name}><dt>{name}</dt><dd>{duration(Date.parse(time)-started)} from review start</dd></div>
+      ))}</dl>}
+      {timings.length > 0 && <>
+        <h4>Combined time across calls</h4>
+        <dl>{timings.map(({phase,calls,elapsedMs,failures,rateLimited}) => (
+          <div key={phase}><dt>{label(phase)}</dt><dd>{duration(elapsedMs)} · {calls} {calls===1?"call":"calls"}
+            {failures>0 && <> · {failures} failed</>}{rateLimited>0 && <> · {rateLimited} rate-limited</>}</dd></div>
+        ))}</dl>
+      </>}
+    </details>
+  );
+}
+
 export function Activity({ run }) {
   const events = run?.events || [];
   return (
@@ -489,6 +538,7 @@ export function Activity({ run }) {
         </div>
         <span className="small-muted">{events.length} events</span>
       </div>
+      {run?.pipeline && <PipelineTimings pipeline={run.pipeline} />}
       {events.length === 0 ? (
         <p className="panel-padding empty-copy">
           Events appear here as the worker moves through the workflow.

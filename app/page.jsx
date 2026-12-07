@@ -26,7 +26,8 @@ import {
   ScanLine,
   Workflow,
 } from "lucide-react";
-import { WorkflowMap, displayStatus, stagesFor } from "../components/workflow";
+import { WorkflowMap, displayStatus, stagesFor, stageStatus } from "../components/workflow";
+import { hasVisualPreview } from "../lib/visual-preview.mjs";
 import {
   RecommendationReview,
   recommendationStates,
@@ -179,6 +180,12 @@ export default function Studio() {
   const stages = stagesFor(run);
   const stage = stages.find((s) => s.key === selected) || stages[0];
   const hasRecommendations = Array.isArray(run?.recommendations);
+  const streaming = run?.config?.pipelineVersion === 1 && ["audit","design"].includes(run.stage) &&
+    ["running","queued"].includes(run.status) && !run.implementationSelection;
+  const pausedDesign = run?.config?.pipelineVersion === 1 && run.status === "blocked" &&
+    run.stage === "design" && run.nodes.audit.status === "done";
+  const decisionReady = streaming || pausedDesign ? (run.recommendations || []).filter(item => item.status === "pending" &&
+    !["rendering","queued"].includes(item.conceptStatus) && hasVisualPreview(item)) : [];
   const guided = Boolean(run?.config?.mode);
   const analysis = run?.config?.mode === "analysis";
   const Icon = stage.icon;
@@ -527,6 +534,18 @@ export default function Studio() {
                 )}
               </span>
             </div>
+            {decisionReady.length > 0 && view !== "recommendations" && (
+              <div className="decision-banner">
+                <UserDecisionIcon />
+                <strong>{decisionReady.length} {decisionReady.length === 1 ? "concept is" : "concepts are"} ready for review.</strong>
+                <button className="text-button" onClick={() => {
+                  setReviewPage("");
+                  setRecommendationId(decisionReady[0].id);
+                  setView("recommendations");
+                  requestAnimationFrame(() => document.getElementById("rec-workspace-title")?.focus());
+                }}>Review concepts <ArrowRight size={14} /></button>
+              </div>
+            )}
             {run && ["waiting_approval", "waiting_baseline"].includes(gate) && (
               <div className="decision-banner">
                 <UserDecisionIcon />
@@ -608,7 +627,7 @@ export default function Studio() {
                     <div className="inspector-foot">
                       <span>{!run ? "Step type" : "Step status"}</span>
                       {run ? (
-                        <State value={node?.status || "pending"} />
+                        <State value={stageStatus(run,selected)} />
                       ) : (
                         <strong>{stage.role}</strong>
                       )}

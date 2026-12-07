@@ -91,6 +91,10 @@ test('independent critic sees actual responsive A/B renders and only the winning
   assert.equal(plan.layouts[0].summary,item.fix);
   assert.deepEqual(plan.layouts[0].criteria,[item.criterion]);
   assert.equal(plan.journeys.length,1);
+  const sharedPlan=await assembleApprovedDesign(ctx,[{...item,...proposal,status:'approved',affectedPaths:['/','/tools']}]);
+  assert.deepEqual(sharedPlan.layouts[0].affectedPaths,['/','/tools']);
+  assert.deepEqual(sharedPlan.journeys.map(check=>check.path),['/','/tools']);
+  assert.notEqual(sharedPlan.version,plan.version);
   assert.ok(!JSON.stringify(plan).includes(directions[0].desktop));
   assert.equal(plan.layouts[0].exploration,undefined);
   const requested=directions[0];
@@ -116,6 +120,38 @@ test('independent critic sees actual responsive A/B renders and only the winning
   assert.equal(revision.fix,proposal.fix);
 });
 
+test('a visual decision can keep the original after reviewing aligned minimal and redesign frames on both devices',async t=>{
+  const ctx=await fixture(t,'analysis');
+  ctx.config.pipelineVersion=1;
+  const page=ctx.nodes.baseline.result.pages[0];
+  for(const [size,width,height] of [['desktop',1440,900],['mobile',390,844]]) {
+    const capture=new PNG({width,height}); capture.data.fill(255);
+    await writeFile(path.join(ctx.runDir,size+'.png'),PNG.sync.write(capture));
+    Object.assign(page.supplied[size],{visualAnchors:[{label:'Scale workspace',top:0,sectionTop:0}],
+      comparisonState:{width,height,pixelRatio:1,scrollY:0,overlays:[]}});
+  }
+  const designBrief={decision:'Choose a usable scale',preserve:'The specimen',improve:'Clarify units',guardrail:'Keep base controls visible'};
+  let critiques=0;
+  const result=await proposeRecommendation(ctx,{...item,renderValue:'visual-decision',designBrief},{},async (_ctx,label,schema,prompt,data)=>{
+    if(schema.properties.A) {
+      assert.deepEqual(data.finding.designBrief,designBrief);
+      return {...frame,currentAnchor:{desktop:0,mobile:0},A:concept('A'),B:concept('B')};
+    }
+    if(label.startsWith('Refining composition'))return concept('A',true);
+    assert.ok(schema.properties.selected.enum.includes('original'));
+    assert.match(label,/Comparing rendered/);
+    assert.equal(data.frames.filter(f=>f.view.startsWith('matched')).length,6);
+    assert.equal(data.comparisonEvidence.mobile.width,390);
+    if(++critiques===1)return {selected:'A',verdict:'refine',assessment:'The control is hard to locate.',desktop:'Grouped.',mobile:'Too far below the result.',refinement:'Keep the controls visible.',content:{A:intact,B:intact}};
+    assert.deepEqual(schema.properties.verdict.enum,['ready']);
+    return {selected:'original',verdict:'ready',assessment:'The original preserves the strongest hierarchy.',desktop:'The base stays beside the result.',mobile:'Neither change improves selection.',content:{A:intact,B:intact}};
+  },lookup);
+  assert.equal(result.originalPreferred.comparison.selected,'original');
+  assert.equal(critiques,2);
+  assert.ok(result.originalPreferred.comparison.matched.mobile.minimal.endsWith('.png'));
+  assert.equal(result.visual,undefined);
+});
+
 test('explicit exploration can select one surviving composition and rejects a pair with no renderable direction',async t=>{
   const ctx=await fixture(t,'analysis');
   delete ctx.nodes.baseline.result.pages[0].supplied.mobile;
@@ -133,4 +169,28 @@ test('explicit exploration can select one surviving composition and rejects a pa
   assert.equal(proposal.criterion,item.criterion);
   assert.deepEqual(proposal.design.journeys,[]);
   await assert.rejects(()=>proposeRecommendation(ctx,layout,{},async()=>({...frame,A:{},B:{}}),lookup),/No composition could be rendered/);
+});
+
+test('pipeline renders one targeted fix, times both viewport renders and critic, then releases a repeatedly rejected item',async t=>{
+  const ctx=await fixture(t,'analysis'),timings=[];
+  ctx.config.pipelineVersion=1;
+  ctx.recordTiming=entry=>timings.push(entry);
+  const target={...item,conceptStrategy:'single'};
+  let reviews=0;
+  const model=async(_ctx,label,schema)=>{
+    if(label.startsWith('Reviewing rendered')) {
+      reviews++;
+      return {verdict:'refine',refinement:'The mobile control remains clipped.',assessment:'Clipping persists.',content:intact};
+    }
+    assert.equal(schema.properties.A,undefined);
+    return {...frame,...concept('A')};
+  };
+  await assert.rejects(()=>proposeRecommendation(ctx,target,{},model,lookup),{code:'CONCEPT_NEEDS_PASS'});
+  assert.equal(reviews,2);
+  assert.deepEqual(timings.map(t=>t.phase),['reference_lookup','design_model','render','critique_model','refinement','render','critique_model']);
+  assert.ok(timings.every(t=>t.itemId===item.id && t.elapsedMs>=0));
+
+  const broken=Object.assign(new Error('Provider capacity is exhausted'),{code:'MODEL_RATE_LIMIT'});
+  await assert.rejects(()=>proposeRecommendation(ctx,target,{},async()=>{throw broken;},lookup),error=>error===broken);
+  assert.equal(timings.at(-1).rateLimited,true);
 });

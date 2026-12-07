@@ -37,7 +37,10 @@ test('real decisions teach future designs, isolate projects, survive revisions a
   assert.equal(memoryPage(db()).decisions,1);
   assert.equal(learn(first).examples[0].decision,'keep');
   decide(first,'redesign','Private project phrase');
-  mutate(first.id,r=>{r.status='analysis_complete';r.recommendations[0].version='v2';});
+  mutate(first.id,r=>{
+    r.status='analysis_complete';delete r.revisionRequest;
+    Object.assign(r.recommendations[0],{version:'v2',conceptStatus:'ready'});
+  });
   decide(first,'approve','Now the grouping works',false,'v2');
   decide(second,'approve','Align the existing artwork with each note',true);
   const other=learn(third);
@@ -75,7 +78,8 @@ test('a saved decision reaches a new proposal through the normal designer path a
   decide(older,'keep','Keep each illustration with its note.');
   const ctx=context(next),file='baseline.png';
   await writeFile(path.join(ctx.artifactDir,file),PNG.sync.write(new PNG({width:390,height:200})));
-  ctx.nodes.baseline={result:{pages:[{path:'/',role:'Public',supplied:{mobile:{screenshot:ctx.artifactUrl(file)}}}]}};
+  const capture={screenshot:ctx.artifactUrl(file)};
+  ctx.nodes.baseline={result:{pages:[{path:'/',role:'Public',supplied:{desktop:capture,mobile:capture}}]}};
   const finding={...item,kind:'design-pattern',role:'Public'};
   let passed=false;
   const agent=async(_ctx,label,schema,prompt,data)=>{
