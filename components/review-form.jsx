@@ -91,7 +91,7 @@ export function NewReview({ close, create, providerName }) {
                 "analysis",
                 FileSearch,
                 "Analysis & recommendations",
-                "Compare the current site with a visual concept for each finding and save your decisions.",
+                "Review findings as pages finish and compare up to five automatic concepts. Request more as needed.",
               ],
               [
                 "implementation",

@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const folder=await mkdtemp(path.join(tmpdir(),'proofroom-recommendations-'));
 process.env.PROOFROOM_DATA=folder;
-const {createRun, getRun, mutate, db}=await import('../lib/store.mjs');
+const {createRun:createCurrentRun, getRun, mutate, db}=await import('../lib/store.mjs');
 const {executeStage}=await import('../lib/engine.mjs');
 const {applyAction}=await import('../lib/actions.mjs');
 after(async()=>{db().close();await rm(folder,{recursive:true,force:true});});
@@ -17,6 +17,11 @@ const noCall=()=>{throw Error('Unexpected adapter call');};
 const previews=item=>({
   design:{element:item.element},visual:{desktop:'/api/artifacts/test/'+item.id+'-desktop.png',mobile:'/api/artifacts/test/'+item.id+'-mobile.png'}
 });
+// These fixtures model saved reviews from before the streaming workflow existed.
+function createRun(config) {
+  const run=createCurrentRun(config);
+  return mutate(run.id,r=>{delete r.config.pipelineVersion;delete r.pipeline;});
+}
 function adapters(overrides={}) {
   return {
     startPreview:noCall,prepareSource:noCall,discover:async()=>({pages:[{path:'/'}]}),

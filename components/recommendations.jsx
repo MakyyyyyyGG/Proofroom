@@ -45,7 +45,19 @@ function itemKind(item) {
     "design-pattern": "Design pattern", usability: "Usability"}[item.kind] || "";
 }
 
-function ReviewList({items, selectedId, onSelect, compact}) {
+function stateLabel(item, pipeline) {
+  if (pipeline && ["queued","rendering"].includes(item.conceptStatus))
+    return item.conceptStatus === "queued" ? "Concept queued" : "Rendering";
+  if (pipeline && (item.conceptStatus === "unavailable" || (item.redesignError && item.conceptStatus !== "needs_pass")))
+    return "Concept unavailable";
+  if (pipeline && item.status === "pending") {
+    if (item.redesignError || item.conceptStatus === "needs_pass") return "Needs another design pass";
+    return hasVisualPreview(item) ? "Ready for review" : "Finding";
+  }
+  return decisionNames[item.status] || item.status;
+}
+
+function ReviewList({items, selectedId, onSelect, compact, pipeline}) {
   return (
     <ul className="rec-list" aria-label="Review queue">
       {items.map(item => {
@@ -65,7 +77,7 @@ function ReviewList({items, selectedId, onSelect, compact}) {
                 <span><code>{item.path || "/"}</code>{item.role && item.role.toLowerCase() !== "public" && <span>{item.role}</span>}</span>
               </span>
               {compact && <span className="rec-row-summary">{item.fix}</span>}
-              <span className={"rec-state rec-" + state}>{decisionNames[state] || state}</span>
+              <span className={"rec-state rec-" + state}>{stateLabel(item, pipeline)}</span>
               {compact && <ChevronRight size={16} aria-hidden="true" />}
             </button>
           </li>
@@ -177,7 +189,7 @@ function DetectedPatterns({ patterns, items, canPropose, rendering, busy, action
   );
 }
 
-function Item({ item, active, pattern, baseline, measured, rendering, canDecide, busy, action }) {
+function Item({ item, active, pattern, baseline, measured, pipeline, rendering, canDecide, canRequest, busy, action }) {
   const [redesign, setRedesign] = useState(false);
   const [editing, setEditing] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -266,16 +278,17 @@ function Item({ item, active, pattern, baseline, measured, rendering, canDecide,
           <h3>{heading}</h3>
         </div>
         <span className={"rec-state rec-" + current}>
-          {rendering && !ready ? "Awaiting preview" : decisionNames[current] || current}
+          {!pipeline && rendering && !ready ? "Awaiting preview" : stateLabel(item, pipeline)}
         </span>
       </div>
       {typeof item.redesignError === "string" && item.redesignError.trim() && (
         <div className="rec-redesign-error">
           <p role="status">
-            {!ready && item.patternTitle ? "The component alternative could not be generated." :
+            {pipeline && item.conceptStatus !== "needs_pass" ? "Concept generation is unavailable. You can retry this request." :
+              pipeline && !ready ? "This finding needs another design pass." : !ready && item.patternTitle ? "The component alternative could not be generated." :
               (isLayout || isCraft) && !ready ? "The layout concept could not be generated." :
                 "The redesign stopped. Your previous version is available below."}
-            {canDecide && ((isLayout || isCraft || item.patternTitle) && !ready
+            {!pipeline && canDecide && ((isLayout || isCraft || item.patternTitle) && !ready
               ? " Choose Redesign to try again or Keep current to close this request."
               : " You can request another redesign.")}
           </p>
@@ -284,6 +297,13 @@ function Item({ item, active, pattern, baseline, measured, rendering, canDecide,
             <p>{item.redesignError}</p>
           </details>
         </div>
+      )}
+      {pipeline && !ready && <p>{item.fix}</p>}
+      {pipeline && item.affectedPaths?.length > 1 && (
+        <details className="rec-evidence">
+          <summary>Affected pages ({item.affectedPaths.length})</summary>
+          <ul>{item.affectedPaths.map(path => <li key={path}><code>{path}</code></li>)}</ul>
+        </details>
       )}
       <div className="rec-comparison">
         <div className="rec-device" role="group" aria-label={`Preview size for ${heading}`}>
@@ -294,7 +314,7 @@ function Item({ item, active, pattern, baseline, measured, rendering, canDecide,
           ))}
         </div>
         <div className={`rec-frames device-${device}`}>
-          {frames.map(([label, url, unavailable, isConcept]) => {
+          {frames.filter(([, , , isConcept]) => !pipeline || !isConcept || ready).map(([label, url, unavailable, isConcept]) => {
             const present = typeof url === "string" &&
               url.startsWith("/api/artifacts/") && imageStates[url] !== "failed";
             const title = [label, url !== unlabelled && device, heading].filter(Boolean).join(" — ");
@@ -417,7 +437,16 @@ function Item({ item, active, pattern, baseline, measured, rendering, canDecide,
           The {failedDevice} concept could not load. Request a redesign to review a new preview.
         </p>
       )}
-      {canDecide &&
+      {pipeline && !ready && canRequest && (
+        <div className="rec-actions">
+          <button className="primary-button" disabled={!!busy}
+            onClick={() => action("render_concept", {id:item.id,version:item.version})}>
+            {item.redesignError || ["needs_pass","unavailable"].includes(item.conceptStatus) ? "Retry concept" : "Render concept"}
+          </button>
+          {canDecide && current !== "kept" && <button className="text-button" disabled={!!busy} onClick={() => decide("keep")}>Keep current</button>}
+        </div>
+      )}
+      {canDecide && (!pipeline || ready) &&
         (current === "pending" || editing ? (
           redesign ? (
             <form
@@ -460,7 +489,7 @@ function Item({ item, active, pattern, baseline, measured, rendering, canDecide,
                 onClick={() => setRedesign(true)}
               >
                 <RotateCcw size={14} />
-                Redesign
+                {pipeline && item.redesignError ? "Retry redesign" : "Redesign"}
               </button>
               <button
                 className="text-button"
@@ -566,21 +595,31 @@ export function RecommendationReview({ run, busy, action, page, setPage, selecte
       ...pattern, path: pattern.path || layout.path || "/", role: pattern.role || layout.role || "public",
     })));
   const analysis = run.config?.mode === "analysis";
-  const canDecide = ["analysis_complete", "waiting_recommendations", "waiting_source"].includes(run.status);
+  const pipeline = run.config?.pipelineVersion === 1;
+  const reviewing = ["analysis_complete", "waiting_recommendations", "waiting_source"].includes(run.status);
+  const streaming = pipeline && ["queued","running"].includes(run.status) &&
+    ["audit","design"].includes(run.stage) && !run.revisionRequest;
+  const pausedDesign = pipeline && run.status === "blocked" && run.stage === "design" && run.nodes.audit.status === "done";
+  const canDecide = (reviewing || streaming || pausedDesign) && !run.implementationSelection;
+  const canRequest = canDecide || ["kept","complete","incomplete"].includes(run.status);
+  const approved = items.filter(item => item.status === "approved");
+  const canImplement = pipeline && !analysis && canDecide && run.nodes.audit.status === "done" && approved.length > 0;
+  const canExplore = reviewing && !run.implementationSelection;
   const missing = items.filter(item => item.kind !== "layout" && !hasVisualPreview(item));
-  const canRender = analysis && run.status === "analysis_complete" && missing.length > 0;
+  const canRender = !pipeline && analysis && run.status === "analysis_complete" && missing.length > 0;
   const rendering = run.stage === "design" && ["queued", "running"].includes(run.status);
   const baselines = run.nodes?.baseline?.result?.pages || [];
   const measured = run.nodes?.qa?.result?.measurement?.pages || [];
-  const paths = [...new Set([...layouts, ...baselines, ...patterns, ...items].map(row => row.path || "/"))].sort();
+  const coveredPaths = row => row.affectedPaths?.length ? row.affectedPaths : [row.path || "/"];
+  const paths = [...new Set([...layouts, ...baselines, ...patterns, ...items].flatMap(coveredPaths))].sort();
   const countByPath = new Map();
   for (const item of items) {
-    const path = item.path || "/";
-    countByPath.set(path, (countByPath.get(path) || 0) + 1);
+    for (const path of coveredPaths(item)) countByPath.set(path, (countByPath.get(path) || 0) + 1);
   }
   const activePage = paths.includes(page) ? page : "";
-  const onPage = row => !activePage || (row.path || "/") === activePage;
+  const onPage = row => !activePage || coveredPaths(row).includes(activePage);
   const visible = items.filter(onPage);
+  if (pipeline) visible.sort((left,right) => Number(hasVisualPreview(right)) - Number(hasVisualPreview(left)));
   const visiblePatterns = patterns.filter(onPage);
   const selected = visible.find(item => item.id === selectedId) || visible[0];
   const reviewed = visible.filter(item => ["kept", "approved"].includes(item.status)).length;
@@ -601,6 +640,7 @@ export function RecommendationReview({ run, busy, action, page, setPage, selecte
         <div>
           <h2 id="rec-workspace-title" tabIndex={-1}>Recommendations</h2>
           <p className="rec-count" role="status">{visible.length} {visible.length === 1 ? "recommendation" : "recommendations"}
+            {pipeline && <> · {visible.filter(hasVisualPreview).length} with concepts</>}
             {visible.length > 0 && <> · {reviewed} of {visible.length} reviewed</>}</p>
         </div>
         <label className="rec-filter">
@@ -618,21 +658,35 @@ export function RecommendationReview({ run, busy, action, page, setPage, selecte
       {!visible.length && <div className="rec-empty">
         <strong>{activePage ? "No recommendations for this page" : "No recommendations"}</strong>
         <p>{visiblePatterns.length ? "The captured patterns are available to explore." :
-          rendering ? "The worker is preparing the designs." : !items.length && ["analysis_complete", "kept"].includes(run.status) ?
+          streaming ? "Findings appear as pages finish auditing." : rendering ? "The worker is preparing the designs." : !items.length && ["analysis_complete", "kept"].includes(run.status) ?
             "The audit returned no actionable findings here." : !activePage ? "Findings will appear here after the audit." : null}</p>
         {activePage && <button type="button" className="text-button" onClick={() => changePage("")}>Show all pages</button>}
-        {!compact && canDecide && <ExploreLayout key={activePage} layouts={layouts.filter(onPage)} busy={busy} action={action} />}
+        {!compact && canExplore && <ExploreLayout key={activePage} layouts={layouts.filter(onPage)} busy={busy} action={action} />}
       </div>}
       {compact ? <>
         {visible.length > 0 && <>
           <div className="rec-list-labels" aria-hidden="true"><span>Recommendation</span><span>Proposed change</span><span>Decision</span></div>
-          <ReviewList items={visible} onSelect={openItem} compact />
+          <ReviewList items={visible} onSelect={openItem} pipeline={pipeline} compact />
         </>}
         <div className="rec-home-foot"><button className="text-button" type="button" onClick={() => openItem(selected?.id || "")}>
           Open recommendations <ChevronRight size={15} aria-hidden="true" />
         </button></div>
       </> : <>
       <div className="rec-body">
+        {pausedDesign && <div className="rec-backfill">
+          <p>Concept generation paused. Completed concepts are available for review.</p>
+          {run.nodes.design.error && <details><summary>Why generation paused</summary><p>{run.nodes.design.error}</p></details>}
+        </div>}
+        {canImplement && (
+          <div className="rec-backfill">
+            <p>Only approved changes will be included. The other findings will stay in this report.</p>
+            <button type="button" className="primary-button" disabled={!!busy}
+              onClick={() => action("implement_approved", {items:approved.map(({id,version}) => ({id,version}))})}>
+              Implement {approved.length} approved {approved.length === 1 ? "change" : "changes"}
+            </button>
+          </div>
+        )}
+        {streaming && run.implementationSelection && <p role="status">Approved changes submitted. Finishing active work.</p>}
         {canRender && (
           <div className="rec-backfill">
             <p>{missing.length} {missing.length === 1 ? "recommendation in this review needs" : "recommendations in this review need"} visual previews.{missing.some(item => item.status === "approved") && " Previously approved text-only items will need your approval again after rendering."}</p>
@@ -675,13 +729,13 @@ export function RecommendationReview({ run, busy, action, page, setPage, selecte
       <div className="rec-desk" hidden={!selected}>
         <aside className="rec-rail" aria-label="Recommendation selection">
           <h3>Review queue</h3>
-          <ReviewList items={visible} selectedId={selected?.id} onSelect={openItem} />
+          <ReviewList items={visible} selectedId={selected?.id} onSelect={openItem} pipeline={pipeline} />
           {visible.length > 0 && <label className="rec-picker">Recommendation
             <select value={selected?.id} onChange={event => openItem(event.target.value)}>
-              {visible.map(item => <option key={item.id} value={item.id}>{itemTitle(item)} · {decisionNames[item.status] || item.status}</option>)}
+              {visible.map(item => <option key={item.id} value={item.id}>{itemTitle(item)} · {stateLabel(item, pipeline)}</option>)}
             </select>
           </label>}
-          {selected && canDecide && <ExploreLayout key={activePage} layouts={layouts.filter(onPage)} busy={busy} action={action} />}
+          {selected && canExplore && <ExploreLayout key={activePage} layouts={layouts.filter(onPage)} busy={busy} action={action} />}
         </aside>
         <div className="rec-sheet">
         {items.map((item) => {
@@ -697,8 +751,11 @@ export function RecommendationReview({ run, busy, action, page, setPage, selecte
               baseline={base?.[run.baselineChoice || (run.config.repoUrl ? "local" : "supplied")]}
               measured={item.status === "approved" ? measured.find(matches) : null}
               rendering={rendering}
+              pipeline={pipeline}
               busy={busy}
-              canDecide={canDecide}
+              canDecide={canDecide && !item.conceptRequest && !["queued","rendering"].includes(item.conceptStatus)}
+              canRequest={canRequest && !item.conceptRequest && !["queued","rendering"].includes(item.conceptStatus) &&
+                !run.approval?.items?.some(entry => entry.id === item.id)}
               action={action}
             />
           );
@@ -707,7 +764,7 @@ export function RecommendationReview({ run, busy, action, page, setPage, selecte
           "In full implementation, approval selects the outcome and acceptance check. The visual guides the implementation."}</p>}
         </div>
       </div>
-      <DetectedPatterns patterns={visiblePatterns} items={visible} canPropose={canDecide || run.status === "kept"}
+      <DetectedPatterns patterns={visiblePatterns} items={visible} canPropose={canExplore || run.status === "kept"}
         rendering={rendering} busy={busy} action={action} selectItem={selectItem} />
       </>}
     </section>

@@ -160,9 +160,38 @@ const guidedStages = stages.map((stage) => ({
   }[stage.key] || {}),
 }));
 const advisoryStages = guidedStages.slice(0, 5);
+const pipelineStages = guidedStages.map(stage => ({
+  ...stage,
+  ...({
+    audit: {
+      purpose: "Audit main navigation pages first and share findings as each page finishes.",
+      output: "Page findings, shared issues and matching evidence",
+    },
+    design: {
+      purpose: "Prepare up to five concepts automatically. Request additional concepts from individual findings.",
+      output: "Reviewed desktop and mobile concepts",
+    },
+    approval: {
+      purpose: "Review concepts as they arrive. After the audit, choose which approved changes to implement.",
+      output: "Individually approved changes",
+    },
+  }[stage.key] || {}),
+}));
+const pipelineAnalysisStages = pipelineStages.slice(0, 5);
 export function stagesFor(run) {
   if (run && !run.config?.mode) return stages;
+  if (run?.config?.pipelineVersion === 1)
+    return run.config.mode === "analysis" ? pipelineAnalysisStages : pipelineStages;
   return run?.config?.mode === "analysis" ? advisoryStages : guidedStages;
+}
+
+export function stageStatus(run,key) {
+  if (run?.config?.pipelineVersion === 1 && run.stage === "audit" && key === "design") {
+    const items=run.recommendations || [];
+    if (items.some(item => item.conceptStatus === "rendering")) return "running";
+    if (items.some(item => item.conceptStatus === "ready")) return "ready";
+  }
+  return run?.nodes?.[key]?.status || "pending";
 }
 
 export const displayStatus = (value) =>
@@ -291,7 +320,7 @@ function Graph({ run, selected, select }) {
             stage,
             index,
             selected: selected === stage.key,
-            status: run?.nodes?.[stage.key]?.status,
+            status: stageStatus(run,stage.key),
             select,
           },
           selectable: false,

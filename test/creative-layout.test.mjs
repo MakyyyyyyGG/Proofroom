@@ -91,6 +91,10 @@ test('independent critic sees actual responsive A/B renders and only the winning
   assert.equal(plan.layouts[0].summary,item.fix);
   assert.deepEqual(plan.layouts[0].criteria,[item.criterion]);
   assert.equal(plan.journeys.length,1);
+  const sharedPlan=await assembleApprovedDesign(ctx,[{...item,...proposal,status:'approved',affectedPaths:['/','/tools']}]);
+  assert.deepEqual(sharedPlan.layouts[0].affectedPaths,['/','/tools']);
+  assert.deepEqual(sharedPlan.journeys.map(check=>check.path),['/','/tools']);
+  assert.notEqual(sharedPlan.version,plan.version);
   assert.ok(!JSON.stringify(plan).includes(directions[0].desktop));
   assert.equal(plan.layouts[0].exploration,undefined);
   const requested=directions[0];
@@ -133,4 +137,28 @@ test('explicit exploration can select one surviving composition and rejects a pa
   assert.equal(proposal.criterion,item.criterion);
   assert.deepEqual(proposal.design.journeys,[]);
   await assert.rejects(()=>proposeRecommendation(ctx,layout,{},async()=>({...frame,A:{},B:{}}),lookup),/No composition could be rendered/);
+});
+
+test('pipeline renders one targeted fix, times both viewport renders and critic, then releases a repeatedly rejected item',async t=>{
+  const ctx=await fixture(t,'analysis'),timings=[];
+  ctx.config.pipelineVersion=1;
+  ctx.recordTiming=entry=>timings.push(entry);
+  const target={...item,conceptStrategy:'single'};
+  let reviews=0;
+  const model=async(_ctx,label,schema)=>{
+    if(label.startsWith('Reviewing rendered')) {
+      reviews++;
+      return {verdict:'refine',refinement:'The mobile control remains clipped.',assessment:'Clipping persists.',content:intact};
+    }
+    assert.equal(schema.properties.A,undefined);
+    return {...frame,...concept('A')};
+  };
+  await assert.rejects(()=>proposeRecommendation(ctx,target,{},model,lookup),{code:'CONCEPT_NEEDS_PASS'});
+  assert.equal(reviews,2);
+  assert.deepEqual(timings.map(t=>t.phase),['reference_lookup','design_model','render','critique_model','refinement','render','critique_model']);
+  assert.ok(timings.every(t=>t.itemId===item.id && t.elapsedMs>=0));
+
+  const broken=Object.assign(new Error('Provider capacity is exhausted'),{code:'MODEL_RATE_LIMIT'});
+  await assert.rejects(()=>proposeRecommendation(ctx,target,{},async()=>{throw broken;},lookup),error=>error===broken);
+  assert.equal(timings.at(-1).rateLimited,true);
 });
