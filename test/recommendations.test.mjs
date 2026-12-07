@@ -83,6 +83,20 @@ test('preview-only analysis collects evidence and supports independent decisions
   mutate(run.id,r=>{r.stage='implement';r.status='queued';});
   assert.match((await executeStage(run.id,tools)).nodes.implement.error,/analysis only/);
 });
+test('a completed review can request a new concept and retain its prior decision when the original wins',async()=>{
+  const run=createCurrentRun({sourceUrl:preview,mode:'analysis'});
+  const item={...finding('Hero'),id:'hero',version:'v1',status:'approved',...previews({id:'hero',element:'Hero'})};
+  mutate(run.id,r=>{r.stage='approval';r.status='analysis_complete';r.nodes.audit.status='done';r.recommendations=[item];});
+  applyAction(run.id,{action:'recommendation',id:item.id,version:item.version,decision:'redesign',feedback:'Compare the opening arrangement.'});
+  const originalPreferred={assessment:'The existing hero served the task.',desktop:'The key action remains prominent.',mobile:'The phone number stays visible.'};
+  const result=await drain(run.id,adapters({proposeRecommendation:async()=>({originalPreferred})}));
+  assert.equal(result.status,'analysis_complete');
+  assert.equal(result.recommendations[0].status,'approved');
+  assert.equal(result.recommendations[0].version,item.version);
+  assert.deepEqual(result.recommendations[0].visual,item.visual);
+  assert.deepEqual(result.recommendations[0].originalPreferred,originalPreferred);
+});
+
 test('GitHub reviews send only approved recommendations to assembly, implementation and repair',async()=>{
   const run=createRun({sourceUrl:repository,mode:'implementation'});
   let selected,rounds=0;

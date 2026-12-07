@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bindSharedEvidence, mergeFindings, needsEarlyConcept, rankFindings } from '../lib/concept-priority.mjs';
+import { auditClassification, bindSharedEvidence, mergeFindings, needsEarlyConcept, publishOriginalPreferred, rankFindings } from '../lib/concept-priority.mjs';
 
 const geometry={layoutEvidence:{regions:[
   {label:'nav',kind:'landmark'},
@@ -27,6 +27,29 @@ test('grouping requires matching visitor context, shared structure, defect, effe
   const expanded=mergeFindings([approved],[bindSharedEvidence({...first,path:'/more'},evidence)],make);
   assert.equal(expanded.length,2);
   assert.deepEqual(approved.affectedPaths,['/about','/services']);
+});
+
+test('audit classifies render value separately from urgency and requires a section-specific decision brief',()=>{
+  assert.deepEqual(auditClassification.renderValue.enum,['quick-fix','visual-decision']);
+  assert.deepEqual(auditClassification.designBrief.required,['decision','preserve','improve','guardrail']);
+  assert.equal(auditClassification.remedyFamily.type,'string');
+  assert.equal(needsEarlyConcept({renderValue:'quick-fix',taskImpact:'blocking'}),false);
+  assert.equal(needsEarlyConcept({renderValue:'visual-decision',taskImpact:'friction'}),true);
+});
+
+test('similar findings favor the homepage and observed navigation routes in the same visitor role',()=>{
+  const base={taskImpact:'friction',severity:'medium',role:'Public'};
+  const pages=[{role:'Public',path:'/care',navigationOrder:1},{role:'Member',path:'/settings',navigationOrder:0}];
+  const items=['/settings','/care','/'].map(path=>({...base,path}));
+  const important={...base,path:'/urgent',taskImpact:'blocking'};
+  assert.deepEqual(rankFindings([...items,important],pages).map(item=>item.path),['/urgent','/','/care','/settings']);
+});
+
+test('an original-preferred decision requires an assessment at both widths',()=>{
+  const item={version:'v1',status:'pending'};
+  assert.equal(publishOriginalPreferred(item,{}),false);
+  assert.throws(()=>publishOriginalPreferred(item,{originalPreferred:{assessment:'Legible',desktop:'Clear',mobile:' '}}),/both viewport sizes/);
+  assert.deepEqual(item,{version:'v1',status:'pending'});
 });
 
 test('an automatic first render can learn of other affected routes while a requested redesign retains its reviewed scope',()=>{

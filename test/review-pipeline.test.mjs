@@ -127,3 +127,88 @@ test('a failing in-flight concept does not block a separately approved implement
   assert.deepEqual(done.implementationSelection,[{id:'approved',version:'1'}]);
   assert.match(done.recommendations[1].redesignError,/temporary failure/);
 });
+
+test('parallel lanes reserve distinct remedies and leave mechanical fixes available for manual rendering',async()=>{
+  const id=startAtAudit();
+  mutate(id,r=>{r.nodes.baseline.result={pages:[{role:'Public',path:'/care',navigationOrder:1}]};});
+  const findings=[
+    {...finding(0),path:'/tiny-gap',renderValue:'quick-fix',taskImpact:'blocking',remedyFamily:'adjust spacing'},
+    {...finding(1),path:'/case',remedyFamily:'flatten-repeated-cards'},
+    {...finding(2),path:'/care',remedyFamily:'Flatten repeated cards'},
+    {...finding(3),path:'/',remedyFamily:'regroup actions'}
+  ];
+  const calls=[];
+  const tools={
+    runAudit:async()=>({findings,layouts:[],skipped:[]}),
+    proposeRecommendation:async(_,item)=>{calls.push(item.path);await wait(2);return visual(item);}
+  };
+  await executeStage(id,tools);
+  const run=await executeStage(id,tools);
+  assert.deepEqual(calls,['/','/care']);
+  assert.equal(run.recommendations.length,4);
+  const quick=run.recommendations[0];
+  applyAction(id,{action:'render_concept',id:quick.id,version:quick.version});
+  const manual=await executeStage(id,tools);
+  assert.deepEqual(calls,['/','/care','/tiny-gap']);
+  assert.equal(manual.recommendations[0].conceptStatus,'ready');
+  assert.equal(manual.pipeline.automaticIds.length,2);
+});
+
+test('a reviewed original consumes one automatic slot, remains pending, and the queue moves on',async()=>{
+  const id=startAtAudit(),calls=[];
+  const originalPreferred={assessment:'The original groups the choices clearly.',desktop:'Clear hierarchy.',mobile:'Readable order.',
+    comparison:{desktop:'/api/artifacts/test/d.png',mobile:'/api/artifacts/test/m.png'}};
+  const findings=Array.from({length:7},(_,i)=>({...finding(i),renderValue:'visual-decision'}));
+  const tools={runAudit:async()=>({findings,layouts:[],skipped:[]}),proposeRecommendation:async(_,item)=>{
+    calls.push(item.path);
+    return item.path==='/p0'?{originalPreferred}:visual(item);
+  }};
+  await executeStage(id,tools);
+  const run=await executeStage(id,tools);
+  assert.equal(run.status,'analysis_complete');
+  assert.equal(calls.length,5);
+  assert.equal(calls.filter(path=>path==='/p0').length,1);
+  assert.equal(run.pipeline.readyAt.length,4);
+  assert.equal(run.pipeline.automaticIds.length,5);
+  assert.deepEqual(run.recommendations[0].originalPreferred,originalPreferred);
+  assert.equal(run.recommendations[0].conceptStatus,'original_preferred');
+  assert.equal(run.recommendations[0].status,'pending');
+  assert.equal(run.recommendations[0].visual,undefined);
+});
+
+test('a streaming redesign that favors the original retains the signed version and the previous visual',async()=>{
+  const id=startAtAudit(), old=visual({...finding(0),id:'item',version:'existing',status:'pending'});
+  mutate(id,r=>{
+    r.recommendations=[{...old,conceptStatus:'queued',conceptRequest:{redesign:true,version:old.version,previousStatus:'approved'}}];
+  });
+  const originalPreferred={assessment:'Keep the current hierarchy.',desktop:'Editor leads.',mobile:'Order holds.'};
+  const tools={runAudit:async()=>({findings:[],layouts:[],skipped:[]}),proposeRecommendation:async()=>({originalPreferred})};
+  await executeStage(id,tools);
+  const run=await executeStage(id,tools);
+  const item=run.recommendations[0];
+  assert.deepEqual(item.visual,old.visual);
+  assert.deepEqual(item.design,old.design);
+  assert.equal(item.fix,old.fix);
+  assert.equal(item.version,'existing');
+  assert.equal(item.status,'approved');
+  assert.equal(item.conceptRequest,undefined);
+  assert.equal(item.conceptStatus,'original_preferred');
+  assert.deepEqual(run.pipeline.automaticIds,[]);
+});
+
+test('an original-preferred redesign cannot add an old approval to a newly submitted scope',async()=>{
+  const id=createRun({sourceUrl:'https://github.com/example/demo',mode:'implementation'}).id;
+  const selected=visual({...finding(0),id:'selected',version:'1',status:'approved',conceptStatus:'ready'});
+  const other=visual({...finding(1),id:'other',version:'2',status:'pending',conceptStatus:'queued',
+    conceptRequest:{redesign:true,version:'2',previousStatus:'approved'}});
+  mutate(id,r=>{r.stage='design';r.nodes.audit={status:'done',result:partial(0)};r.recommendations=[selected,other];});
+  const run=await executeStage(id,{proposeRecommendation:async()=>{
+    applyAction(id,{action:'implement_approved',items:[{id:'selected',version:'1'}]});
+    return {originalPreferred:{assessment:'Original works.',desktop:'Visible.',mobile:'Readable.'}};
+  }});
+  assert.equal(run.status,'queued');
+  assert.equal(run.stage,'approval');
+  assert.deepEqual(run.recommendations.filter(i=>i.status==='approved').map(i=>i.id),['selected']);
+  assert.equal(run.recommendations[1].conceptStatus,'original_preferred');
+  assert.deepEqual(run.recommendations[1].visual,other.visual);
+});

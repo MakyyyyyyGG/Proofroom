@@ -120,6 +120,38 @@ test('independent critic sees actual responsive A/B renders and only the winning
   assert.equal(revision.fix,proposal.fix);
 });
 
+test('a visual decision can keep the original after reviewing aligned minimal and redesign frames on both devices',async t=>{
+  const ctx=await fixture(t,'analysis');
+  ctx.config.pipelineVersion=1;
+  const page=ctx.nodes.baseline.result.pages[0];
+  for(const [size,width,height] of [['desktop',1440,900],['mobile',390,844]]) {
+    const capture=new PNG({width,height}); capture.data.fill(255);
+    await writeFile(path.join(ctx.runDir,size+'.png'),PNG.sync.write(capture));
+    Object.assign(page.supplied[size],{visualAnchors:[{label:'Scale workspace',top:0,sectionTop:0}],
+      comparisonState:{width,height,pixelRatio:1,scrollY:0,overlays:[]}});
+  }
+  const designBrief={decision:'Choose a usable scale',preserve:'The specimen',improve:'Clarify units',guardrail:'Keep base controls visible'};
+  let critiques=0;
+  const result=await proposeRecommendation(ctx,{...item,renderValue:'visual-decision',designBrief},{},async (_ctx,label,schema,prompt,data)=>{
+    if(schema.properties.A) {
+      assert.deepEqual(data.finding.designBrief,designBrief);
+      return {...frame,currentAnchor:{desktop:0,mobile:0},A:concept('A'),B:concept('B')};
+    }
+    if(label.startsWith('Refining composition'))return concept('A',true);
+    assert.ok(schema.properties.selected.enum.includes('original'));
+    assert.match(label,/Comparing rendered/);
+    assert.equal(data.frames.filter(f=>f.view.startsWith('matched')).length,6);
+    assert.equal(data.comparisonEvidence.mobile.width,390);
+    if(++critiques===1)return {selected:'A',verdict:'refine',assessment:'The control is hard to locate.',desktop:'Grouped.',mobile:'Too far below the result.',refinement:'Keep the controls visible.',content:{A:intact,B:intact}};
+    assert.deepEqual(schema.properties.verdict.enum,['ready']);
+    return {selected:'original',verdict:'ready',assessment:'The original preserves the strongest hierarchy.',desktop:'The base stays beside the result.',mobile:'Neither change improves selection.',content:{A:intact,B:intact}};
+  },lookup);
+  assert.equal(result.originalPreferred.comparison.selected,'original');
+  assert.equal(critiques,2);
+  assert.ok(result.originalPreferred.comparison.matched.mobile.minimal.endsWith('.png'));
+  assert.equal(result.visual,undefined);
+});
+
 test('explicit exploration can select one surviving composition and rejects a pair with no renderable direction',async t=>{
   const ctx=await fixture(t,'analysis');
   delete ctx.nodes.baseline.result.pages[0].supplied.mobile;

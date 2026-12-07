@@ -20,6 +20,10 @@ test('ordinary web UI findings stream once with their device evidence and empty 
     calls.push(data.path);
     assert.ok(schema.required.includes('webUiPatterns'));
     assert.deepEqual(schema.properties.findings.items.properties.kind.enum,['layout-craft','usability']);
+    for(const group of ['findings','webUiPatterns']) {
+      const entry=schema.properties[group].items;
+      assert.ok(['renderValue','remedyFamily','designBrief'].every(field=>entry.required.includes(field)));
+    }
     return {...mockReport,findings:[],webUiPatterns:data.path==='/'?[{element:'Services',patternName:'Repeated badge frames',viewport:'mobile'}]:[]};
   });
   assert.equal(calls.length,2);

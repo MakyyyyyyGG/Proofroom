@@ -53,7 +53,8 @@ function stateLabel(item, pipeline) {
     return "Concept unavailable";
   if (pipeline && item.status === "pending") {
     if (item.redesignError || item.conceptStatus === "needs_pass") return "Needs another design pass";
-    return hasVisualPreview(item) ? "Ready for review" : "Finding";
+    if (item.conceptStatus === "original_preferred") return "Original preferred";
+    return hasVisualPreview(item) ? "Ready for review" : item.renderValue === "quick-fix" ? "Quick fix" : "Finding";
   }
   return decisionNames[item.status] || item.status;
 }
@@ -104,6 +105,7 @@ function designReferences(design) {
         typeof ref.observation !== "string" || !ref.observation.trim() ||
         typeof ref.url !== "string") return false;
     try {
+      if (ref.source === "captured-site") return /^\/api\/artifacts\/[\w-]+\/[\w./%-]+\.png$/.test(ref.url) && !decodeURIComponent(ref.url).includes("..");
       const url = new URL(ref.url);
       return url.protocol === "https:" && !url.username && !url.password;
     } catch {
@@ -213,9 +215,11 @@ function Item({ item, active, queueDevice, pattern, baseline, measured, pipeline
   if (!active) return null;
   const isLayout = item.kind === "layout";
   const isCraft = item.kind === "layout-craft";
-  const study = item.design?.exploration;
+  const study = item.originalPreferred?.comparison || item.design?.exploration;
   const concepts = (study?.directions || []).filter(d =>
     typeof d.title === "string" && typeof d[device] === "string" && d[device].startsWith("/api/artifacts/"));
+  const matched = study?.matched?.[device];
+  const originalFrame = matched?.original || study?.[device === "desktop" ? "beforeDesktop" : "beforeMobile"];
   const proposedTitle = concepts.find(d => d.id === study?.selected)?.title;
   const heading = itemTitle(item);
   const ready = hasVisualPreview(item);
@@ -312,7 +316,8 @@ function Item({ item, active, queueDevice, pattern, baseline, measured, pipeline
           </details>
         </div>
       )}
-      {pipeline && !ready && <p>{item.fix}</p>}
+      {item.originalPreferred && <div className="rec-direction"><h4>Why the original was preferred</h4><p>{item.originalPreferred.assessment}</p></div>}
+      {pipeline && !ready && !item.originalPreferred && <p>{item.fix}</p>}
       {pipeline && item.affectedPaths?.length > 1 && (
         <details className="rec-evidence">
           <summary>Affected pages ({item.affectedPaths.length})</summary>
@@ -382,23 +387,34 @@ function Item({ item, active, queueDevice, pattern, baseline, measured, pipeline
           ))}</ul>
         </section>
       )}
-      {concepts.length > 1 && (
+      {study?.desktop && study?.mobile && <dl className="rec-details">
+        <div><dt>Desktop trade-off</dt><dd>{study.desktop}</dd></div>
+        <div><dt>Mobile trade-off</dt><dd>{study.mobile}</dd></div>
+      </dl>}
+      {concepts.length > 0 && (
         <details className="concept-study">
-          <summary>Compare the two design directions</summary>
+          <summary>{study.beforeMobile ? "Compare with the original" : "Compare design directions"}</summary>
+          {matched && <p>Gray hatching marks areas hidden by an overlay or outside a captured viewport.</p>}
           <div className="concept-study-grid">
+            {originalFrame && <div>
+              <button type="button" className="study-preview" aria-label={`Enlarge ${device} original`}
+                onClick={() => setZoom({title:"Original · " + device,url:originalFrame})}>
+                <img src={originalFrame} alt="" loading="lazy" />
+              </button><h4>Original{study.selected === "original" && " (preferred)"}</h4>
+            </div>}
             {concepts.map(d => (
               <div key={d.id}>
                 <button type="button" className="study-preview"
                   aria-label={`Enlarge ${device} concept ${d.id}, ${d.title}`}
-                  onClick={() => setZoom({ title: `${d.title} · ${device}`, url: d[device] })}>
-                  <img src={d[device]} alt="" loading="lazy" />
+                  onClick={() => setZoom({ title: `${d.title} · ${device}`, url: matched?.[d.id === "A" ? "minimal" : "redesign"] || d[device] })}>
+                  <img src={matched?.[d.id === "A" ? "minimal" : "redesign"] || d[device]} alt="" loading="lazy" />
                 </button>
-                <h4>{d.id} · {d.title}{d.id === study.selected && " (proposed)"}</h4>
+                <h4>{study.beforeMobile ? (d.id === "A" ? "Minimal fix" : "Redesign") : d.id} · {d.title}{d.id === study.selected && " (proposed)"}</h4>
                 {d.rationale && <p>{d.rationale}</p>}
                 {d.id !== study.selected && d.removals?.map(({kind,label,reason}, i) => (
                   <p key={i}>Removes the {kind} “{label}”. {reason}</p>
                 ))}
-                {canDecide && d.id !== study.selected && (
+                {canDecide && ready && d.id !== study.selected && (
                   <button type="button" className="text-button" disabled={!!busy} onClick={() => {
                     setFeedback(`Explore the “${d.title}” direction. ${d.rationale || ""}`.trim());
                     setEditing(true);
@@ -422,6 +438,9 @@ function Item({ item, active, queueDevice, pattern, baseline, measured, pipeline
         {[
           ["Proposed change", item.fix],
           ["Acceptance check", item.criterion],
+          ["Visitor decision", item.designBrief?.decision],
+          ["Preserve", item.designBrief?.preserve],
+          ["Guardrail", item.designBrief?.guardrail],
           [item.patternTitle ? "Observed pattern" : "Evidence", pattern?.signal || item.evidence],
           [item.patternTitle ? "Potential product impact" : "Visitor impact", pattern?.risk || item.impact],
           item.patternTitle ? ["Keep it when", pattern?.keepWhen] : ["Severity", item.severity],
