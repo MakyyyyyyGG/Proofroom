@@ -45,6 +45,8 @@ test('task blockers outrank polish, and equal-impact findings favor the issue af
   const smaller={severity:'high',taskImpact:'friction',affectedPaths:['/']};
   const larger={...smaller,affectedPaths:['/','/team']};
   assert.deepEqual(rankFindings([polish,smaller,larger,blocker]),[blocker,larger,smaller,polish]);
+  const pattern={...smaller,patternName:'Equal-weight service cards'};
+  assert.deepEqual(rankFindings([smaller,pattern,larger,blocker]),[blocker,larger,pattern,smaller]);
   assert.equal(needsEarlyConcept(polish),false);
   assert.equal(needsEarlyConcept(blocker),true);
 });

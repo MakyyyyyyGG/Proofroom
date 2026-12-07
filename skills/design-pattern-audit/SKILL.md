@@ -11,6 +11,18 @@ Read the supplied images at a size where the elements are legible. Identify the 
 
 **In a pattern gallery or satire**, treat the rendered example inside each specimen as the subject. Review its controls, visual hierarchy and visible wording. A specimen heading can locate the example. The gallery introduction, navigation and adjacent implementation snippets are outside a specimen review. Explain what the specimen demonstrates, what would go wrong if used that way in a named product task, and a better treatment for *that product*. Preserve the teaching example itself. If only a heading or an unreadable thumbnail is available, report the coverage gap. Never infer the contents of the preview from its title.
 
+## Web UI patterns on ordinary sites
+
+Compare the visual promise with the visitor's actual choice. Check the hero, the primary action and the repeated content below them independently on desktop and mobile.
+
+- If every service, claim and next step occupies the same icon-topped card, identify which two things need a different reading order or emphasis. Comparable products with consistent attributes can deserve equal cards.
+- For eyebrows, lozenges, glowing dots and tags, read their actual labels. A noninteractive label styled like a filter or live status can obscure the real control. Keep a booking status, selected filter or other meaningful state distinguishable.
+- Look for framing inside framing, colored rails with no consistent meaning, and multiple gradients or spotlights competing for the same focal point. Identify the competing content and an arrangement that gives each part its due. A distinctive brand color alone warrants no finding.
+- Check whether real product imagery, work or service details already on the page are subordinate to generic ornaments. Propose how to bring that existing material forward.
+- For motion, distinguish a captured visual state from measured interaction. A delayed highlight during keyboard navigation needs a replay or timing observation. A still cannot demonstrate that delay.
+
+Visual references: [Useful AI Skills That’ll Clean Your Slop, web UI segment](https://www.youtube.com/watch?v=e4fd9cG3N2Q&t=447s) and [Impeccable](https://impeccable.style/).
+
 ## Layout craft on product screens
 
 Read each available viewport independently. Trace the path from a named input, claim or heading to the result, evidence or action it belongs with. Then compare the same relationship across widths. Give an ordinary layout defect its own finding even on an otherwise distinctive, coherent screen. An AI-style pattern finding needs a recognizable design convention visible in the capture. Neither kind establishes who made the design. Report each independently actionable problem once and allow a sound screen to pass.

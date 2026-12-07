@@ -11,6 +11,24 @@ const artifactUrl=file=>'/api/artifacts/test/'+file;
 const config={mode:'analysis',pipelineVersion:1};
 const mockReport={summary:'Review complete.',findings:[{element:'Header',viewport:'both'}],preserve:[]};
 
+test('ordinary web UI findings stream once with their device evidence and empty reviews stay empty',async()=>{
+  const view=device=>({status:'checked',screenshot:artifactUrl(device+'.png')});
+  const pages=['/','/status'].map(path=>({path,role:'Public',template:path,supplied:{mobile:view('mobile'),desktop:view('desktop')}}));
+  const groups=[],calls=[];
+  const ctx={config,artifactDir:os.tmpdir(),artifactUrl,nodes:{baseline:{result:{pages}}},auditPipeline:{onGroup:group=>groups.push(group)}};
+  const report=await runAudit(ctx,async (_ctx,_label,schema,_prompt,data)=>{
+    calls.push(data.path);
+    assert.ok(schema.required.includes('webUiPatterns'));
+    assert.deepEqual(schema.properties.findings.items.properties.kind.enum,['layout-craft','usability']);
+    return {...mockReport,findings:[],webUiPatterns:data.path==='/'?[{element:'Services',patternName:'Repeated badge frames',viewport:'mobile'}]:[]};
+  });
+  assert.equal(calls.length,2);
+  assert.equal(groups.flatMap(group=>group.findings).length,1);
+  assert.equal(report.layouts.every(layout=>layout.webUiReviewed),true);
+  assert.deepEqual(report.findings.map(item=>[item.kind,item.patternName,item.screenshot,item.viewport]),[
+    ['design-pattern','Repeated badge frames',artifactUrl('mobile.png'),'mobile']]);
+});
+
 test('navigation order, three concurrent page audits, streamed groups and replayed checkpoints',async()=>{
   function page(path,order,desktop,mobile,role='Public') {
     const view=(device,key)=>({status:'checked',screenshot:artifactUrl(path.slice(1)+device+'.png'),auditFingerprint:key});

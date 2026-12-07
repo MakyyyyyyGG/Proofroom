@@ -43,7 +43,7 @@ function itemTitle(item) {
 function itemKind(item) {
   if (item.patternTitle) return "Component alternative";
   return {layout: "Requested layout direction", "layout-craft": "Layout and spacing",
-    "design-pattern": "Design pattern", usability: "Usability"}[item.kind] || "";
+    "design-pattern": "Web UI pattern", usability: "Usability"}[item.kind] || "";
 }
 
 function stateLabel(item, pipeline) {
@@ -287,6 +287,7 @@ function Item({ item, active, pattern, baseline, measured, pipeline, rendering, 
             {item.role && item.role.toLowerCase() !== "public" && <span>{item.role}</span>}
           </div>
           <h3>{heading}</h3>
+          {item.patternName && <p>{item.patternName}</p>}
         </div>
         <span className={"rec-state rec-" + current}>
           {!pipeline && rendering && !ready ? "Awaiting preview" : stateLabel(item, pipeline)}
@@ -633,6 +634,8 @@ export function RecommendationReview({ run, busy, action, page, setPage, selecte
   if (pipeline) visible.sort((left,right) => Number(hasVisualPreview(right)) - Number(hasVisualPreview(left)));
   const groups = findingsByViewport(visible);
   const visiblePatterns = patterns.filter(onPage);
+  const webUiFindings = visible.filter(item => item.kind === "design-pattern" && !item.patternTitle);
+  const checkedWebUi = layouts.filter(layout => onPage(layout) && layout.webUiReviewed);
   const selected = visible.find(item => item.id === selectedId) || visible[0];
   const reviewed = visible.filter(item => ["kept", "approved"].includes(item.status)).length;
   function changePage(value) {
@@ -667,6 +670,15 @@ export function RecommendationReview({ run, busy, action, page, setPage, selecte
           </span>
         </label>
       </header>
+      {webUiFindings.length > 0 ? <details className="rec-pattern-index">
+        <summary>Web UI patterns ({webUiFindings.length})</summary>
+        <ul>{webUiFindings.map(item => <li key={item.id}>
+          <button type="button" className="text-button" onClick={() => openItem(item.id)}>
+            {item.patternName || item.element}{item.patternName && item.element && " · " + item.element}
+          </button>
+          <small>{item.path || "/"} · {findingViewport(item).label}</small>
+        </li>)}</ul>
+      </details> : checkedWebUi.length > 0 && <p className="rec-pattern-index">No web UI patterns flagged in the reviewed layouts.</p>}
       {!visible.length && <div className="rec-empty">
         <strong>{activePage ? "No recommendations for this page" : "No recommendations"}</strong>
         <p>{visiblePatterns.length ? "The captured patterns are available to explore." :
